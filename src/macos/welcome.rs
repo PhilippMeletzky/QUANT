@@ -270,7 +270,6 @@ impl App {
         if self.guide.shown != Some(step) {
             if self.guide.shown.is_none() {
                 self.limits = None;
-                ctx.send_viewport_cmd(ViewportCommand::Maximized(false));
                 ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(SIZE));
                 ctx.send_viewport_cmd(ViewportCommand::MaxInnerSize(SIZE));
                 if ctx.input(|i| i.screen_rect().size()) != SIZE {

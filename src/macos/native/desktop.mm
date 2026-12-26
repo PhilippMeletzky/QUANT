@@ -305,6 +305,18 @@ extern "C" int qm_window_state(intptr_t h) {
     NSWindow *w = window(h);
     return w.isMiniaturized ? 1 : w.isVisible ? 2 : 0;
 }
+// Also during the animation, so QUANT does not remember a size from the middle of it.
+static bool zooming;
+extern "C" bool qm_window_zoomed(intptr_t h) { return zooming || window(h).isZoomed; }
+// winit first gives the window a title bar for a moment. macOS then makes a new frame
+// around the content, without the glass and the round corners.
+extern "C" void qm_window_zoom(intptr_t h) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        zooming = true;
+        [window(h) zoom:nil];
+        zooming = false;
+    });
+}
 extern "C" uint32_t qm_window_number(intptr_t h) { return (uint32_t)window(h).windowNumber; }
 
 // The frosted desktop behind the window. QUANT draws its own background over it.

@@ -512,7 +512,8 @@ impl App {
         // VISIBLE flag. Resizable and the size limits reapply it, hiding the
         // restored window.
         ctx.send_viewport_cmd(ViewportCommand::Visible(true));
-        if ctx.input(|i| i.viewport().maximized.unwrap_or(false)) {
+        // On macOS the new size is enough, see `window_zoom`.
+        if cfg!(not(target_os = "macos")) && ctx.input(|i| i.viewport().maximized.unwrap_or(false)) {
             ctx.send_viewport_cmd(ViewportCommand::Maximized(false));
         }
         self.p.compact = !self.p.compact;
@@ -1062,6 +1063,9 @@ impl App {
                         self.phone.leave();
                         ui.ctx().send_viewport_cmd(ViewportCommand::Minimized(true))
                     }
+                    #[cfg(target_os = "macos")]
+                    "maximize" => quant::mac::window_zoom(self.a.hwnd),
+                    #[cfg(not(target_os = "macos"))]
                     "maximize" => ui.ctx().send_viewport_cmd(ViewportCommand::Maximized(
                         !ui.input(|i| i.viewport().maximized.unwrap_or(false)),
                     )),

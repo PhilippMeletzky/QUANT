@@ -728,6 +728,12 @@ impl eframe::App for App {
     fn clear_color(&self, _: &eframe::egui::Visuals) -> [f32; 4] {
         if layout::glass() { [0.; 4] } else { layout::BG.to_normalized_gamma_f32() }
     }
+    /// egui reads this only once on macOS, at the start.
+    fn raw_input_hook(&mut self, _: &Context, input: &mut eframe::egui::RawInput) {
+        if let Some(v) = input.viewports.get_mut(&eframe::egui::ViewportId::ROOT) {
+            v.maximized = Some(mac::window_maximized(self.a.hwnd));
+        }
+    }
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         eframe::SMOOTH.store(false, SeqCst);
         engine::EN.store(self.p.en, SeqCst);

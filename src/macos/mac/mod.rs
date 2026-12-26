@@ -89,6 +89,8 @@ unsafe extern "C" {
     fn qm_ask_open();
     fn qm_window_show(h: isize, on: bool);
     fn qm_window_state(h: isize) -> c_int;
+    fn qm_window_zoomed(h: isize) -> bool;
+    fn qm_window_zoom(h: isize);
     fn qm_window_number(h: isize) -> u32;
     fn qm_window_glass(h: isize, on: bool, tint: u32);
     fn qm_window_drag();
@@ -387,6 +389,17 @@ pub fn window_state(h: isize) -> WindowState {
         0 => WindowState::Hidden,
         1 => WindowState::Minimized,
         _ => WindowState::Visible,
+    }
+}
+/// Only on the main thread.
+pub fn window_maximized(h: isize) -> bool {
+    h != 0 && unsafe { qm_window_zoomed(h) }
+}
+/// Maximizes the window or gives it its size back. Never send
+/// `ViewportCommand::Maximized` on macOS, the window would lose its glass.
+pub fn window_zoom(h: isize) {
+    if h != 0 {
+        unsafe { qm_window_zoom(h) }
     }
 }
 /// The id of the window in `windows()` and in captures.
