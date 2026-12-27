@@ -115,8 +115,32 @@ async function exercise(cfg,mode){
     await get('bye');
   }finally{if(child.exitCode===null&&child.signalCode===null){const exit=require('node:events').once(child,'exit');child.kill();await exit}}
 }
+// The camera of the phone on a Wi-Fi that carries `speed` kB per second. Gives the pictures and the level of each second.
+function film(Pace,speed,seconds){
+  const pace=new Pace,sent=[],out=[];let free=0,shown=0;
+  for(let now=0;now<seconds*1000;now+=16.7){
+    const kb=speed(now/1000)/1000;
+    while(sent[0]<=now)sent.shift();
+    if(pace.take(now,sent.length>=3)){
+      const [size,quality]=pace.steps[pace.level];
+      free=Math.max(free,now)+90*size*size*(quality/.73)**1.4/kb;sent.push(free+10);shown++
+    }
+    if(Math.floor((now+16.7)/1000)>out.length){out.push([shown,pace.level]);shown=0}
+  }
+  return out
+}
+function cameraPace(html){
+  const Pace=new Function(html.match(/class Pace\{[\s\S]*?\n\}/)[0]+';return Pace')();
+  assert(film(Pace,()=>5000,20).every(([n,level])=>n>=29&&level===0));
+  // 4 Mbit/s carries five of the best pictures in a second.
+  const slow=film(Pace,()=>500,60).slice(4);
+  assert(slow.every(([n])=>n>=20)&&slow.filter(([n])=>n>=28).length>slow.length*.85,JSON.stringify(slow));
+  // The detail comes back with the Wi-Fi.
+  assert.equal(film(Pace,s=>s<10?500:5000,60).at(-1)[1],0);
+}
 async function run(){
   const cfg=JSON.parse(require('node:fs').readFileSync(0,'utf8'));
+  cameraPace(cfg.html);
   for(const mode of ['clipboard','touchpad','second','wificam','wifimic','speaker','deck','portal'])await exercise(cfg,mode);
   cfg.bookmark='a'.repeat(32);
   await exercise(cfg,'clipboard');

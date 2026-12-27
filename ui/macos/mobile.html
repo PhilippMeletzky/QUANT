@@ -220,6 +220,34 @@ el('listen').onclick=async()=>{
     reader.cancel()
   }catch{if(audio===ac)end()}
 };
+// Picks the size and quality of the pictures that the Wi-Fi can carry. A slow one costs detail, not motion.
+class Pace{
+  constructor(){this.steps=[[1,.73],[1,.55],[.8,.5],[.66,.5],[.5,.5],[.4,.42]];this.level=this.due=this.since=0;this.calm=2000;this.raised=-1e9;this.count(0)}
+  count(from){this.from=from;this.all=this.late=0}
+  lower(now,by=1){
+    // Better pictures were too much just now, so the next try waits longer.
+    if(now-this.raised<4000)this.calm=Math.min(30000,this.calm*2);
+    this.level=Math.min(this.steps.length-1,this.level+by);this.since=now;
+    // The larger pictures are still on their way for a moment.
+    this.count(now+600)
+  }
+  // Asked for each picture, 30 times a second at most. `busy`: the last ones have not arrived yet.
+  take(now,busy){
+    if(now+4<this.due)return false;
+    this.due=Math.max(this.due,now-33)+33.3;
+    if(now>=this.from){
+      this.all++;if(busy)this.late++;
+      if(this.all>=15){
+        if(this.late>2)this.lower(now,this.late>8?2:1);
+        else{
+          if(this.level&&now-this.since>this.calm){this.level--;this.since=this.raised=now}
+          this.count(now)
+        }
+      }
+    }
+    return !busy
+  }
+}
 const cam=mode==='wificam',video=el('camera');
 el('quality').hidden=video.hidden=el('flip').hidden=!cam;
 function rememberCamera(){
@@ -250,21 +278,20 @@ async function begin(){
     statusLine(t('Vysílám do Macu','Streaming to Mac'));
     if(cam){
       video.srcObject=stream;await video.play();
-      const c=document.createElement('canvas'),g=c.getContext('2d');
-      let pending=0,encoding=false,last=-100,frames=0,since=performance.now(),quality=.73;
-      const draw=(now)=>{
-        if(!alive||!live||stream!==current)return;
-        if(video.requestVideoFrameCallback)video.requestVideoFrameCallback(draw);else requestAnimationFrame(draw);
-        if(encoding||pending>=3||now-last<27||!video.videoWidth)return;
-        last=now;encoding=true;
-        const s=Math.min(1,resolution/Math.max(video.videoWidth,video.videoHeight));
+      const c=document.createElement('canvas'),g=c.getContext('2d',{alpha:false}),pace=new Pace;
+      let pending=0,encoding=false,frames=0,since=performance.now(),seen=0,gap=33;
+      const draw=()=>{
+        if(!video.videoWidth||!pace.take(performance.now(),encoding||pending>=3))return;
+        encoding=true;
+        const [size,quality]=pace.steps[pace.level];
+        const s=Math.min(1,resolution*size/Math.max(video.videoWidth,video.videoHeight));
         const w=Math.round(video.videoWidth*s),h=Math.round(video.videoHeight*s);
         if(c.width!==w||c.height!==h){c.width=w;c.height=h}
         g.drawImage(video,0,0,w,h);
         c.toBlob(b=>{
           encoding=false;
           if(!b||stream!==current||!live)return;
-          if(b.size>630000){quality=Math.max(.35,quality-.1);return}
+          if(b.size>630000)return pace.lower(performance.now());
           pending++;
           request('put',b,{'X-Sequence':String(++seqMedia)}).then(()=>{
             if(stream!==current)return;
@@ -274,7 +301,19 @@ async function begin(){
           }).catch(()=>{if(stream===current)end()}).finally(()=>pending--);
         },'image/jpeg',quality)
       };
-      draw(performance.now());
+      // Safari can report only a few of the pictures of a camera. The refresh of the screen then takes over.
+      const fresh=()=>{
+        if(!alive||!live||stream!==current)return;
+        video.requestVideoFrameCallback(fresh);
+        const now=performance.now();gap+=(Math.min(500,now-seen)-gap)/5;seen=now;draw()
+      };
+      const refresh=()=>{
+        if(!alive||!live||stream!==current)return;
+        requestAnimationFrame(refresh);
+        if(gap>90||performance.now()-seen>150)draw()
+      };
+      if(video.requestVideoFrameCallback)video.requestVideoFrameCallback(fresh);
+      refresh();
     }else{
       const ac=audio,source=ac.createMediaStreamSource(stream),queue=[];
       let sending=false;
