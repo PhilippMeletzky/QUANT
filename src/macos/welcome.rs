@@ -121,6 +121,7 @@ fn request(a: &AppHandle, en: bool, what: Permission, pane: &'static str) {
                 tr(en, "Teď ne", "Not now"),
             ]));
             while mac::tile_open() && !mac::allowed(what, false) {
+                mac::tile_follow();
                 pause();
             }
             mac::tile(None);

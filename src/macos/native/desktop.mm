@@ -156,7 +156,7 @@ static std::atomic<bool> tileOpen{false};
 }
 @end
 
-// Shows the tile at the bottom of the screen without taking the focus. No title hides it.
+// Shows the tile without taking the focus. No title hides it.
 extern "C" void qm_tile(const char *title, const char *note, const char *later) {
     NSString *head = title ? text(title) : nil, *body = title ? text(note) : nil, *skip = title ? text(later) : nil;
     tileOpen = head != nil;
@@ -167,8 +167,8 @@ extern "C" void qm_tile(const char *title, const char *note, const char *later) 
         static QmLater *target;
         if (!target) target = [QmLater new];
         NSRect screen = NSScreen.mainScreen.visibleFrame;
-        NSSize size = {540, 112};
-        NSPanel *panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(NSMidX(screen) - size.width / 2, NSMinY(screen) + 28, size.width, size.height)
+        NSSize size = {248, 272};
+        NSPanel *panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(NSMaxX(screen) - size.width - 16, NSMidY(screen) - size.height / 2, size.width, size.height)
                                                     styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
                                                       backing:NSBackingStoreBuffered
                                                         defer:NO];
@@ -184,7 +184,7 @@ extern "C" void qm_tile(const char *title, const char *note, const char *later) 
         back.layer.cornerRadius = 22;
         back.layer.borderWidth = 1;
         back.layer.borderColor = [NSColor colorWithWhite:1 alpha:0.14].CGColor;
-        QmTile *icon = [[QmTile alloc] initWithFrame:NSMakeRect(18, 19, 74, 74)];
+        QmTile *icon = [[QmTile alloc] initWithFrame:NSMakeRect((size.width - 84) / 2, size.height - 102, 84, 84)];
         icon.image = [NSWorkspace.sharedWorkspace iconForFile:NSBundle.mainBundle.bundlePath];
         icon.image.size = icon.frame.size;
         icon.accessibilityLabel = head;
@@ -192,16 +192,16 @@ extern "C" void qm_tile(const char *title, const char *note, const char *later) 
         button.bordered = NO;
         button.contentTintColor = [NSColor colorWithWhite:1 alpha:0.75];
         [button sizeToFit];
-        button.frameOrigin = NSMakePoint(size.width - button.frame.size.width - 20, (size.height - button.frame.size.height) / 2);
-        CGFloat width = NSMinX(button.frame) - 124;
+        button.frameOrigin = NSMakePoint((size.width - button.frame.size.width) / 2, 12);
         NSTextField *name = [NSTextField labelWithString:head], *hint = [NSTextField wrappingLabelWithString:body];
-        name.font = [NSFont systemFontOfSize:16 weight:NSFontWeightSemibold];
-        hint.font = [NSFont systemFontOfSize:12.5];
+        name.font = [NSFont systemFontOfSize:15 weight:NSFontWeightSemibold];
+        hint.font = [NSFont systemFontOfSize:12];
         hint.textColor = [NSColor colorWithWhite:1 alpha:0.7];
         hint.selectable = NO;
-        CGFloat h = ceil([hint.cell cellSizeForBounds:NSMakeRect(0, 0, width, 200)].height), top = (size.height + h + 24) / 2;
-        name.frame = NSMakeRect(110, top - 21, width, 21);
-        hint.frame = NSMakeRect(110, top - 24 - h, width, h);
+        name.alignment = hint.alignment = NSTextAlignmentCenter;
+        CGFloat top = NSMinY(icon.frame) - 32, foot = NSMaxY(button.frame) + 6;
+        name.frame = NSMakeRect(10, top, size.width - 20, 20);
+        hint.frame = NSMakeRect(16, foot, size.width - 32, top - 5 - foot);
         for (NSView *v in @[ icon, name, hint, button ]) [back addSubview:v];
         tilePanel = panel;
         if (getenv("QUANT_QUIET")) {
@@ -214,6 +214,19 @@ extern "C" void qm_tile(const char *title, const char *note, const char *later) 
     });
 }
 extern "C" bool qm_tile_open(void) { return tileOpen; }
+// The top left corner in global coordinates. The menu bar and the Dock stay free.
+extern "C" void qm_tile_at(int32_t x, int32_t y) {
+    onMain(^{
+        NSRect frame = tilePanel.frame, screen = NSZeroRect;
+        frame.origin = flip(CGRectMake(x, y, frame.size.width, frame.size.height)).origin;
+        for (NSScreen *s in NSScreen.screens)
+            if (NSPointInRect(NSMakePoint(NSMidX(frame), NSMidY(frame)), s.frame)) screen = s.visibleFrame;
+        if (!tilePanel || NSIsEmptyRect(screen)) return;
+        frame.origin.x = MAX(NSMinX(screen), MIN(frame.origin.x, NSMaxX(screen) - frame.size.width));
+        frame.origin.y = MAX(NSMinY(screen), MIN(frame.origin.y, NSMaxY(screen) - frame.size.height));
+        tilePanel.frameOrigin = frame.origin;
+    });
+}
 extern "C" int64_t qm_clipboard_count(void) { return NSPasteboard.generalPasteboard.changeCount; }
 
 // ---- The main window ----

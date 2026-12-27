@@ -81,6 +81,7 @@ unsafe extern "C" {
     fn qm_undecided(kind: c_int) -> bool;
     fn qm_tile(title: *const c_char, note: *const c_char, later: *const c_char);
     fn qm_tile_open() -> bool;
+    fn qm_tile_at(x: i32, y: i32);
     fn qm_clipboard_count() -> i64;
     fn qm_window_of(view: Data) -> isize;
     fn qm_responsible(pid: c_int) -> c_int;
@@ -326,7 +327,7 @@ pub fn allowed(what: Permission, ask: bool) -> bool {
 pub fn undecided(what: Permission) -> bool {
     unsafe { qm_undecided(what as _) }
 }
-/// Shows the icon of QUANT over System Settings, to be dragged into a list there. None hides it.
+/// Shows the icon of QUANT, to be dragged into a list in System Settings. None hides it.
 pub fn tile(words: Option<[&str; 3]>) {
     match words {
         Some(words) => {
@@ -339,6 +340,33 @@ pub fn tile(words: Option<[&str; 3]>) {
 /// False after "Not now".
 pub fn tile_open() -> bool {
     unsafe { qm_tile_open() }
+}
+/// Keeps the tile next to the window of System Settings, so it covers no button there.
+pub fn tile_follow() {
+    let ours = |w: &Window| w.layer == 0 && exe(w.pid).is_some_and(|p| p.ends_with("System Settings"));
+    let Some(settings) = windows().into_iter().find(ours).map(|w| w.rect) else { return };
+    let (x, y) = ((settings.left + settings.right) / 2, (settings.top + settings.bottom) / 2);
+    let inside = |r: &RECT| (r.left..r.right).contains(&x) && (r.top..r.bottom).contains(&y);
+    if let Some(screen) = displays().into_iter().map(|d| d.rect).find(inside) {
+        let (x, y) = beside(settings, screen);
+        unsafe { qm_tile_at(x, y) }
+    }
+}
+/// The top left corner of the tile (248 x 272) on the side with room.
+fn beside(settings: RECT, screen: RECT) -> (i32, i32) {
+    const W: i32 = 248;
+    // macOS asks for the password in the middle of the screen. That place stays free as well.
+    let middle = (screen.left + screen.right) / 2;
+    let right = (settings.right + 16).max(middle + 180);
+    let left = (settings.left - 16).min(middle - 180) - W;
+    let x = if right + W <= screen.right {
+        right
+    } else if left >= screen.left || settings.left - screen.left > screen.right - settings.right {
+        left.max(screen.left)
+    } else {
+        screen.right - W
+    };
+    (x, (settings.top + settings.bottom - 272) / 2)
 }
 /// How many times something was copied. Reading this never asks the user.
 pub fn clipboard_count() -> i64 {
@@ -659,6 +687,23 @@ mod tests {
         let me = std::process::id();
         assert_eq!(exe(me), std::env::current_exe().ok().and_then(|p| p.canonicalize().ok()));
         assert!(processes().iter().any(|(pid, _)| *pid == me));
+    }
+    #[test]
+    fn the_tile_leaves_system_settings_free() {
+        let screen = |left, right| RECT { left, top: 0, right, bottom: 900 };
+        let window = |left| RECT { left, top: 100, right: left + 720, bottom: 760 };
+        for s in [screen(0, 1280), screen(0, 1440), screen(-1920, 0), screen(1440, 4000)] {
+            let (width, middle) = (s.right - s.left, (s.left + s.right) / 2);
+            for left in [0, (width - 720) / 2, width - 720] {
+                let w = window(s.left + left);
+                let (x, y) = beside(w, s);
+                assert!(x >= s.left && x + 248 <= s.right && y == 294, "{w:?} {x}");
+                assert!(x >= w.right || x + 248 <= w.left, "{w:?} {x}");
+                assert!(x >= middle + 180 || x + 248 <= middle - 180, "{w:?} {x}");
+            }
+        }
+        // Without room on both sides it stays on the screen.
+        assert_eq!(beside(window(152), screen(0, 1024)).0, 1024 - 248);
     }
     #[test]
     fn modifiers_keep_their_order() {
