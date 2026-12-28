@@ -10,27 +10,32 @@ extension QColorRGB {
     var color: Color { Color(.sRGB, red: Double(red)/255, green: Double(green)/255, blue: Double(blue)/255) }
 }
 
-// Hex stops in the exported CSS use sRGB interpolation. SwiftUI's default
-// gradient interpolation can produce a different midpoint for saturated colors.
+// Preserve sRGB interpolation even when the host cannot render a SwiftUI Canvas.
 struct QColorGradientPreview: View {
     let start: QColorRGB
     let end: QColorRGB
     let angle: Double
 
     var body: some View {
-        Canvas { context, size in
-            let components = [start.red, start.green, start.blue, 255,
-                              end.red, end.green, end.blue, 255].map { CGFloat($0) / 255 }
-            guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-                  let gradient = CGGradient(colorSpace: space, colorComponents: components,
-                                            locations: nil, count: 2) else { return }
-            let line = QColorRGB.endpoints(angle: angle, size: size)
-            context.withCGContext { graphics in
-                graphics.drawLinearGradient(gradient,
-                    start: CGPoint(x: line.start.x * size.width, y: line.start.y * size.height),
-                    end: CGPoint(x: line.end.x * size.width, y: line.end.y * size.height),
-                    options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
-            }
+        GeometryReader { proxy in
+            Image(nsImage: preview(proxy.size))
+        }
+    }
+
+    private func preview(_ size: CGSize) -> NSImage {
+        let stops = [start.red, start.green, start.blue, 255,
+                     end.red, end.green, end.blue, 255].map { CGFloat($0) / 255 }
+        let line = QColorRGB.endpoints(angle: angle, size: size)
+        return NSImage(size: size, flipped: true) { rect in
+            guard let context = NSGraphicsContext.current?.cgContext,
+                  let space = CGColorSpace(name: CGColorSpace.sRGB),
+                  let gradient = CGGradient(colorSpace: space, colorComponents: stops,
+                                            locations: nil, count: 2) else { return false }
+            context.drawLinearGradient(gradient,
+                start: CGPoint(x: line.start.x * rect.width, y: line.start.y * rect.height),
+                end: CGPoint(x: line.end.x * rect.width, y: line.end.y * rect.height),
+                options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+            return true
         }
     }
 }
