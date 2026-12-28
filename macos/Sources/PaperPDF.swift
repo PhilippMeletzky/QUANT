@@ -83,11 +83,21 @@ enum PaperPDF {
     // Quartz table. The same bytes may legally occur inside a content stream.
     private static func needsReindexing(_ url: URL) throws -> Bool {
         let data = try Data(contentsOf: url, options: .mappedIfSafe)
-        guard let start = data.range(of: Data("\nxref\n".utf8), options: .backwards),
-              let end = data.range(of: Data("\ntrailer".utf8), options: .backwards),
+        return hasInvalidOffsets(data)
+    }
+
+    static func hasInvalidOffsets(_ data: Data) -> Bool {
+        let xref = Data("\nxref\n".utf8), trailer = Data("\ntrailer".utf8)
+        guard let start = data.range(of: xref, options: .backwards),
+              let end = data.range(of: trailer, options: .backwards),
               start.upperBound < end.lowerBound else { return false }
         let marker = Data("0000000000 00000 n ".utf8)
-        return data.range(of: marker, in: start.upperBound..<end.lowerBound) != nil
+        if data.range(of: marker, in: start.upperBound..<end.lowerBound) != nil { return true }
+        // A linearized Quartz export also has a first-page table before the page streams.
+        guard data.prefix(1024).range(of: Data("/Linearized ".utf8)) != nil,
+              let first = data.range(of: xref, in: data.startIndex..<start.lowerBound),
+              let stop = data.range(of: trailer, in: first.upperBound..<start.lowerBound) else { return false }
+        return data.range(of: marker, in: first.upperBound..<stop.lowerBound) != nil
     }
 
     /// All writes stay in the private job directory. Reopen a defective
@@ -101,8 +111,8 @@ enum PaperPDF {
             let draft = url.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + ".pdf")
             try FileManager.default.moveItem(at: url, to: draft)
             let reopened = try open(draft)
-            guard reopened.pageCount == pdf.pageCount, reopened.write(to: url) else { throw Problem.write }
-            if try needsReindexing(url) {
+            guard reopened.pageCount == pdf.pageCount else { throw Problem.write }
+            if try !reopened.write(to: url) || needsReindexing(url) {
                 // Materialize the pages from the first draft before writing
                 // through a data provider. Never publish a broken xref table.
                 guard let copy = PDFDocument(data: try Data(contentsOf: draft)),
@@ -111,9 +121,13 @@ enum PaperPDF {
                     try Task.checkCancellation()
                     guard copy.page(at: index) != nil else { throw Problem.write }
                 }
-                guard let bytes = copy.dataRepresentation() else { throw Problem.write }
+                // A plain re-save can repeat the same unused font slots. Ask Quartz
+                // to renumber the objects without rasterizing text or reapplying filters.
+                let linearize = PDFDocumentWriteOption(rawValue: kCGPDFContextCreateLinearizedPDF as String)
+                guard let bytes = copy.dataRepresentation(options: [linearize: true]),
+                      !hasInvalidOffsets(bytes) else { throw Problem.write }
+                try Task.checkCancellation()
                 try bytes.write(to: url, options: .atomic)
-                guard try !needsReindexing(url) else { throw Problem.write }
             }
         }
         guard PDFDocument(url: url)?.pageCount == pdf.pageCount else { throw Problem.write }

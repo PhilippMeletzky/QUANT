@@ -353,6 +353,18 @@ struct PaperTests {
     // glyph. Copying embedded font resources can create a bad xref even
     // without tags, Office inputs or forms.
     static func embeddedFont(_ engine: PaperEngine, plain: URL, root: URL) async throws {
+        // The linearized recovery path has two tables. A matching sequence
+        // inside a page stream must not make an otherwise valid export fail.
+        let valid = "0000000022 00000 n ", invalid = "0000000000 00000 n "
+        func linearized(_ first: String, _ last: String) -> Data {
+            Data(("%PDF-1.6\n1 0 obj\n<< /Linearized 1 >>\nendobj\nxref\n1 1\n" + first +
+                  "\ntrailer\n<< >>\nstream\n" + invalid + "\nendstream\nxref\n0 1\n" + last +
+                  "\ntrailer\n<< >>\n").utf8)
+        }
+        try check(!PaperPDF.hasInvalidOffsets(linearized(valid, valid)), "Content stream mistaken for an offset")
+        try check(PaperPDF.hasInvalidOffsets(linearized(invalid, valid)), "Missed first-page offset")
+        try check(PaperPDF.hasInvalidOffsets(linearized(valid, invalid)), "Missed final offset")
+
         let letter = URL(fileURLWithPath: "tests/fixtures/letter.pdf")
         let bytes = try Data(contentsOf: letter)
         try checkReferences(letter)
