@@ -2,7 +2,7 @@ name: Native macOS
 
 on:
   push:
-    branches: [main]
+    branches: [main, ci/macos-lab]
   pull_request:
   workflow_dispatch:
     inputs:
