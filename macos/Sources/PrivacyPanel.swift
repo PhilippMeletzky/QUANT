@@ -23,14 +23,58 @@ private struct LimitedDownloadView: View {
     @State private var result: URL?
     @State private var message = ""
 
+    private enum Scope { case file, app, mac }
+    @State private var scope = Scope.file
+    @StateObject private var filter = TrafficController()
+    @State private var apps: [NSRunningApplication] = []
+    @State private var pid: pid_t = 0
+
+    private var selectedApp: NSRunningApplication? {
+        apps.first { $0.processIdentifier == pid && !$0.isTerminated }
+    }
+
     var body: some View {
         let link = QLimitedDownload.address(address)
         let rate = QLimitedDownload.rate(speed, unit: unit)
         VStack(alignment: .leading, spacing: 16) {
-            Text("Set an average speed limit for one file you download here. Short bursts can exceed the limit. Other apps and existing downloads are unaffected.")
-                .foregroundStyle(MacInk.hint)
-            GroupBox {
-                VStack(alignment: .leading, spacing: 14) {
+            Picker("Limit downloads for", selection: $scope) {
+                Text("One file").tag(Scope.file)
+                Text("One app").tag(Scope.app)
+                Text("This Mac").tag(Scope.mac)
+            }
+            .pickerStyle(.segmented).labelsHidden()
+            .disabled(job != nil || filter.busy || filter.active)
+            .onChange(of: scope) {
+                if scope != .file { filter.updateState() }
+                if scope == .app && filter.service != nil { refreshApps() }
+            }
+            if scope == .file {
+                Text("Set an average speed limit for one file you download here. Short bursts can exceed the limit. Other apps and existing downloads are unaffected.")
+                    .foregroundStyle(MacInk.hint)
+            } else if filter.service != nil {
+                Text("Applies to new TCP and UDP downloads. Leaving this tool stops the limit. The filter remains enabled until you disable it.")
+                    .foregroundStyle(MacInk.hint)
+            }
+            if scope == .file || filter.service != nil {
+                settings(link: link, rate: rate)
+            }
+            if scope == .file { transfer(link, rate: rate) }
+            else { systemLimit(rate: rate) }
+        }
+        .fileOperation(.downloading, task: $job)
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didTerminateApplicationNotification)) { note in
+            guard scope == .app else { return }
+            filter.stopIfTargetQuit(note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)
+            if selectedApp == nil { pid = 0 }
+        }
+        .onReceive(QSession.interruptionsPublisher) { _ in filter.stop() }
+        .onDisappear { filter.stop() }
+    }
+
+    private func settings(link: URL?, rate: Int?) -> some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 14) {
+                if scope == .file {
                     Text("Direct file link").font(.headline)
                     TextField("https://example.com/archive.zip", text: $address)
                         .textFieldStyle(.roundedBorder)
@@ -46,61 +90,122 @@ private struct LimitedDownloadView: View {
                             .foregroundStyle(MacInk.warning)
                     }
                     Divider()
+                } else if scope == .app {
                     HStack {
-                        Text("Speed limit")
-                        TextField("25", text: $speed)
-                            .frame(width: 92).textFieldStyle(.roundedBorder)
-                            .accessibilityLabel("Speed limit")
-                        Picker("Unit", selection: $unit) {
-                            ForEach(QLimitedDownload.Unit.allCases, id: \.self) { Text($0.rawValue) }
-                        }
-                        .labelsHidden().pickerStyle(.segmented).frame(width: 140)
-                        .onChange(of: unit) { old, new in
-                            if let value = QLimitedDownload.rate(speed, unit: old) {
-                                speed = (Double(value) / new.multiplier)
-                                    .formatted(.number.grouping(.never).precision(.fractionLength(0...6)))
+                        Picker("Application", selection: $pid) {
+                            Text("Choose a running app").tag(pid_t(0))
+                            ForEach(apps, id: \.processIdentifier) { app in
+                                Text(app.localizedName ?? String(app.processIdentifier)).tag(app.processIdentifier)
                             }
                         }
-                        Spacer()
-                        if let rate {
-                            Text("\(rate.formatted()) B/s").monospacedDigit().foregroundStyle(MacInk.hint)
+                        Button("Refresh", systemImage: "arrow.clockwise") { refreshApps() }
+                            .labelStyle(.iconOnly)
+                    }
+                    Text("Only connections attributed to the selected process count. Separate helpers may use their own connections.")
+                        .font(.callout).foregroundStyle(MacInk.hint)
+                    Divider()
+                }
+                HStack {
+                    Text("Speed limit")
+                    TextField("25", text: $speed)
+                        .frame(width: 92).textFieldStyle(.roundedBorder)
+                        .accessibilityLabel("Speed limit")
+                    Picker("Unit", selection: $unit) {
+                        ForEach(QLimitedDownload.Unit.allCases, id: \.self) { Text($0.rawValue) }
+                    }
+                    .labelsHidden().pickerStyle(.segmented).frame(width: 140)
+                    .onChange(of: unit) { old, new in
+                        if let value = QLimitedDownload.rate(speed, unit: old) {
+                            speed = (Double(value) / new.multiplier)
+                                .formatted(.number.grouping(.never).precision(.fractionLength(0...6)))
                         }
                     }
-                    if rate == nil { Text("Enter a speed from \(unit.range).").foregroundStyle(MacInk.warning) }
+                    Spacer()
+                    if let rate {
+                        Text("\(rate.formatted()) B/s").monospacedDigit().foregroundStyle(MacInk.hint)
+                    }
+                }
+                if rate == nil { Text("Enter a speed from \(unit.range).").foregroundStyle(MacInk.warning) }
+                if scope == .file {
                     LabeledContent("Save to") {
                         Text(Q.outputDirectory.path).lineLimit(1).truncationMode(.middle).help(Q.outputDirectory.path)
                     }
                 }
-                .padding(8)
             }
-            .disabled(job != nil)
-            HStack(spacing: 12) {
-                if let job {
-                    Button("Cancel", role: .cancel) { job.cancel() }
+            .padding(8)
+        }
+        .disabled(job != nil || filter.busy || filter.active)
+    }
+
+    private func refreshApps() {
+        apps = NSWorkspace.shared.runningApplications
+            .filter { $0.activationPolicy == .regular && !$0.isTerminated && $0.processIdentifier > 1 }
+            .sorted { ($0.localizedName ?? "").localizedStandardCompare($1.localizedName ?? "") == .orderedAscending }
+        if selectedApp == nil { pid = 0 }
+    }
+
+    @ViewBuilder private func systemLimit(rate: Int?) -> some View {
+        if filter.service == nil {
+            Label("Network extension required", systemImage: "puzzlepiece.extension")
+                .font(.headline)
+            Text("This build supports direct downloads. Limiting other apps requires a Developer ID build with the QUANT network extension and your approval in System Settings.")
+                .fixedSize(horizontal: false, vertical: true).foregroundStyle(MacInk.hint)
+            Button("Use one file instead") { scope = .file }
+        } else {
+            if !filter.ready {
+                Text("Setup asks macOS to enable a content filter. QUANT uses incoming byte counts for pacing. It never saves network traffic.")
+                    .font(.callout)
+            }
+            HStack {
+                if filter.active {
+                    Button("Stop limiting", role: .destructive) { filter.stop() }
+                } else if filter.busy {
                     ProgressView().controlSize(.small)
+                } else if !filter.ready {
+                    Button("Set up network filter") { filter.activate() }.buttonStyle(.borderedProminent)
+                    Button("Check again") { filter.updateState() }
                 } else {
-                    Button {
-                        if let link, let rate { start(link, rate: rate) }
-                    } label: { Label("Download", systemImage: "arrow.down.circle") }
+                    Button("Start limiting") {
+                        guard let rate else { return }
+                        if scope == .app {
+                            if let selectedApp { filter.start(rate: rate, app: selectedApp) }
+                        } else if scope == .mac { filter.start(rate: rate, app: nil) }
+                    }
                     .buttonStyle(.borderedProminent)
-                    .disabled(link == nil || rate == nil)
+                    .disabled(rate == nil || (scope == .app && selectedApp == nil))
+                    Button("Disable network filter") { filter.configure(false) }
                 }
-                Text("Leaving this tool cancels an active download.").foregroundStyle(MacInk.hint)
             }
-            if job != nil || result != nil {
-                Text(sample?.detail ?? String(localized: "Waiting for data…")).monospacedDigit()
+            if !filter.status.isEmpty { Text(filter.status).textSelection(.enabled) }
+        }
+    }
+
+    @ViewBuilder private func transfer(_ link: URL?, rate: Int?) -> some View {
+        HStack(spacing: 12) {
+            if let job {
+                Button("Cancel", role: .cancel) { job.cancel() }
+                ProgressView().controlSize(.small)
+            } else {
+                Button {
+                    if let link, let rate { start(link, rate: rate) }
+                } label: { Label("Download", systemImage: "arrow.down.circle") }
+                .buttonStyle(.borderedProminent)
+                .disabled(link == nil || rate == nil)
             }
-            if !message.isEmpty { Text(message).textSelection(.enabled) }
-            if let result {
-                HStack {
-                    Label(result.lastPathComponent, systemImage: "checkmark.circle.fill")
-                        .lineLimit(1).truncationMode(.middle).help(result.path)
-                    Spacer()
-                    Button("Show in Finder") { Q.reveal(result) }
-                }
+            Text("Leaving this tool cancels an active download.").foregroundStyle(MacInk.hint)
+        }
+        if job != nil || result != nil {
+            Text(sample?.detail ?? String(localized: "Waiting for data…")).monospacedDigit()
+        }
+        if !message.isEmpty { Text(message).textSelection(.enabled) }
+        if let result {
+            HStack {
+                Label(result.lastPathComponent, systemImage: "checkmark.circle.fill")
+                    .lineLimit(1).truncationMode(.middle).help(result.path)
+                Spacer()
+                Button("Show in Finder") { Q.reveal(result) }
             }
         }
-        .fileOperation(.downloading, task: $job)
     }
 
     private func start(_ url: URL, rate: Int) {

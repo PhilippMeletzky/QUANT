@@ -27,7 +27,7 @@ enum GuidePermission: String, CaseIterable {
         switch self {
         case .screen: "Wi-Fi Speaker needs the combined permission to send Mac audio. Live OCR uses it to read a screen area."
         case .pointer: "Remote Touchpad and Auto clicker can move the pointer and click across apps."
-        case .microphone: "Record Voice and Voice Changer use your microphone. You can also add it to a screen recording."
+        case .microphone: "Record your voice, include it in a screen recording or send effects to a virtual microphone. Sharing starts only when you choose Start sending."
         }
     }
 

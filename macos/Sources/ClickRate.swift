@@ -1,3 +1,43 @@
+import CoreGraphics
+import Foundation
+
+enum ClickButton: Int, CaseIterable {
+    case left, right, middle, button4, button5
+
+    var title: String {
+        switch self {
+        case .left: return String(localized: "Left button")
+        case .right: return String(localized: "Right button")
+        case .middle: return String(localized: "Middle button")
+        case .button4: return String(localized: "Mouse button 4")
+        case .button5: return String(localized: "Mouse button 5")
+        }
+    }
+
+    // Quartz uses other-mouse events for the middle and additional buttons.
+    // The button-number field distinguishes the additional USB buttons.
+    func events(at point: CGPoint) -> (down: CGEvent, up: CGEvent)? {
+        let types: (CGEventType, CGEventType, CGMouseButton, Int64)
+        switch self {
+        case .left: types = (.leftMouseDown, .leftMouseUp, .left, 0)
+        case .right: types = (.rightMouseDown, .rightMouseUp, .right, 1)
+        case .middle: types = (.otherMouseDown, .otherMouseUp, .center, 2)
+        case .button4: types = (.otherMouseDown, .otherMouseUp, .center, 3)
+        case .button5: types = (.otherMouseDown, .otherMouseUp, .center, 4)
+        }
+        guard let down = CGEvent(mouseEventSource: nil, mouseType: types.0,
+                                 mouseCursorPosition: point, mouseButton: types.2),
+              let up = CGEvent(mouseEventSource: nil, mouseType: types.1,
+                               mouseCursorPosition: point, mouseButton: types.2) else { return nil }
+        for event in [down, up] {
+            event.flags = []
+            event.setIntegerValueField(.mouseEventButtonNumber, value: types.3)
+            event.setIntegerValueField(.mouseEventClickState, value: 1)
+        }
+        return (down, up)
+    }
+}
+
 struct ClickRate {
     enum Unit: String, CaseIterable {
         case second, minute

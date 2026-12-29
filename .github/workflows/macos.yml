@@ -104,6 +104,12 @@ jobs:
             --allow-optional SystemToolsTests --allow-optional OnlineTests --allow-optional FileToolsTests \
             --allow-optional MediaTests --allow-optional VideoCoverTests --allow-optional ScreenTests
 
+      - name: Test the virtual microphone with a simulated audio host
+        run: macos/VirtualMic/build.sh "$RUNNER_TEMP/virtual-mic"
+
+      - name: Build and inspect the network filter without installing it
+        run: macos/TrafficFilter/build.sh --stage dist/macos/QUANT.app "$RUNNER_TEMP/filter/QUANT.app"
+
       - name: Test decoded media with pinned FFmpeg
         if: github.event_name == 'workflow_dispatch' && inputs.media && matrix.arch == 'arm64'
         run: |

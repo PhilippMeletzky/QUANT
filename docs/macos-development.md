@@ -43,6 +43,10 @@ flowchart TD
 | Native text and image processing | [Text operations](../macos/Sources/TextTools.swift), [images](../macos/Sources/Pictures.swift) | TextTests, PictureTests and the [shared text contract](../tests/fixtures/text-transforms.json) |
 | File transfer and media pairing | [Network selection](../macos/Sources/SharedLAN.swift), [file server](../macos/Sources/Phone.swift), [session](../macos/Sources/Bridge.swift) | PhoneTests, BridgeFixtures, including code comparison and expired choices |
 | Source consent and size | [System picker](../macos/Sources/SharedSourcePicker.swift), [recording](../macos/Sources/Capture.swift), [mirroring](../macos/Sources/BridgeMedia.swift) | CaptureTests, BridgeFixtures, window closure and cancelled selections |
+| Repeated pointer events | [Button mapping](../macos/Sources/ClickRate.swift), [target lifetime](../macos/Sources/PointerClicker.swift) | ClickRateTests and ClickerFlowTests. Verify side buttons in a willing test app. |
+| Background replay | [Capture owner and menu](../macos/Sources/CapturePanel.swift), [app lifecycle](../macos/Sources/QuantApp.swift) | CaptureTests. In a live session try closing the window, saving, reopening and stopping. |
+| Virtual voice output | [Device and buffer](../macos/Sources/MicVirtual.swift), [optional driver](../macos/VirtualMic/README.md) | MicrophoneTests and the standalone driver test. Verify a separate receiver with consent. |
+| Download scopes | [Direct](../macos/Sources/LimitedDownload.swift), [budget](../macos/Sources/TrafficPolicy.swift), [optional filter](../macos/TrafficFilter/README.md) | PrivacyTests, TrafficTests and the unsigned packaging check. Validate activation and actual rates on a provisioned Mac. |
 | The phone page | [Shared page](../ui/mobile.html), [bridge](../ui/bridge.cjs), [Mac transport](../macos/Sources/BridgeIO.swift) | Both default and Mac senders, BridgeFixtures, synthetic WebKit and the appropriate camera or audio suite |
 | Native Mac copy | [German resources](../macos/Resources/de.lproj), [translation checks](../macos/check-localizations.py) | Build with `QUANT_CHECK_STRINGS=1`. Exercise English and German at the minimum window size. |
 
@@ -112,7 +116,7 @@ The [basic build](macos.md#build) targets the build Mac's architecture and macOS
 | --- | --- | --- |
 | Native arm64 core | Rust arm64 standard library and Apple SDK | Oldest macOS runtime, device and permission matrix |
 | Expanded arm64 | Add the [pinned components](macos.md#optional-tools) | Service availability, physical devices, component review before distribution |
-| x86_64 or universal core | Add the target libraries for all requested slices | Native Intel app launch, every GPU and media path and power use |
+| x86_64 or universal core | Add the target libraries for all requested slices | Interactive use on Intel hardware, GPU and media paths, power use and both slices of a universal app |
 | Universal with Node.js and yt-dlp | Stage both slices with `fetch-tools.sh` | Real Intel browser pairing and helper startup |
 | Extra media or voice runtimes | Supply compatible binaries and all matching dependencies | The supplied FFmpeg 15 and ONNX Runtime recipes are arm64 only |
 
@@ -140,7 +144,7 @@ The deployment target stays at 15. Newer UI materials and input APIs are availab
 
 ## Verification
 
-For a first contribution, run five Swift checks before building the app. They use the checkout, Apple’s toolchain and Python. They cover the catalog contract, text commands, library indexing and click planning. The two click suites use simulated events. No Rust build, optional tools or permission grants are required.
+For a first contribution, run the standalone Swift checks before building the app. They use the checkout, Apple’s toolchain and Python. They cover the catalog contract, text commands, library indexing, click planning and shared traffic budgets. Click tests construct events without posting them. Traffic tests use a virtual clock. No Rust build, optional tools or permission grants are required.
 
 ```sh
 /usr/bin/python3 macos/test.py --standalone --strict

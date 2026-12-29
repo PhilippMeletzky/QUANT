@@ -34,6 +34,7 @@ struct MicPanel: View {
             if studio.useFile { fileControls }
             else { microphoneControls.disabled(studio.activity.fileBusy) }
 
+            if id == "voice", !studio.useFile { virtualMicrophone }
             if !studio.modelFile { effects }
 
             if let error = studio.error {
@@ -46,13 +47,14 @@ struct MicPanel: View {
                 if id == "narration" { narrationCopy }
             }
             if id == "voice" && !studio.modelFile {
-                Text("Pitch is in semitones. Effects apply to QUANT playback and saved files only.")
+                Text("Pitch is in semitones.")
                     .font(.callout).foregroundStyle(MacInk.hint)
             }
         }
         .activeWork(.exporting, when: studio.activity == .exporting)
         .task { await studio.refresh() }
         .onChange(of: studio.tuning) { _, _ in studio.apply() }
+        .onReceive(NotificationCenter.default.publisher(for: QSession.windowClosed)) { _ in studio.stop() }
         .onDisappear { studio.stop() }
     }
 
@@ -165,7 +167,9 @@ struct MicPanel: View {
                     } else {
                         if studio.activity == .metering || studio.calibrating {
                             if !studio.calibrating { recordButton.buttonStyle(.borderedProminent) }
-                            Button("Stop input", systemImage: "stop.fill") { studio.stop() }
+                            if studio.sending == nil {
+                                Button("Stop input", systemImage: "stop.fill") { studio.stop() }
+                            }
                             Spacer()
                             if studio.calibrating {
                                 ProgressView(value: studio.reading.seconds, total: 5)
@@ -203,7 +207,62 @@ struct MicPanel: View {
         }
     }
 
+    private var virtualMicrophone: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Label("Virtual microphone", systemImage: "mic.fill").font(.headline)
+                    Spacer()
+                    if studio.sending == nil {
+                        Button { Task { await studio.refresh() } } label: {
+                            Label("Refresh devices", systemImage: "arrow.clockwise")
+                        }.disabled(studio.activity != .idle)
+                    } else {
+                        Button(studio.activity.capturing ? "Stop sending & save WAV" : "Stop sending",
+                               systemImage: "stop.fill") { studio.stop() }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(studio.activity == .stopping)
+                    }
+                }
+                if let target = studio.sending {
+                    if studio.activity.live {
+                        if studio.reading.virtualSignal {
+                            Label("Sending to \(target.name)", systemImage: "dot.radiowaves.left.and.right")
+                                .foregroundStyle(Color.red)
+                        } else {
+                            Label("Virtual microphone on · No signal detected", systemImage: "mic.fill")
+                                .foregroundStyle(MacInk.warning)
+                        }
+                    }
+                    Text("Select \(target.name) as the microphone in Discord, Zoom or OBS. Leaving this panel stops sharing.")
+                        .font(.callout).fixedSize(horizontal: false, vertical: true)
+                } else if studio.virtualDevices.isEmpty {
+                    Text("Install the optional QUANT Microphone driver or a virtual cable such as BlackHole 2ch. Set it to 48 kHz in Audio MIDI Setup, then refresh devices.")
+                        .font(.callout).foregroundStyle(MacInk.hint).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    HStack {
+                        Picker("Device", selection: $studio.virtualUID) {
+                            Text("Choose a virtual cable").tag("")
+                            ForEach(studio.virtualDevices) { target in Text(target.name).tag(target.uid) }
+                        }
+                        Button("Start sending", systemImage: "waveform") {
+                            if let target = studio.selectedVirtual { studio.start(.send(target)) }
+                        }.disabled(studio.selectedVirtual == nil)
+                    }.disabled(studio.activity != .idle)
+                    Text(studio.activity == .idle
+                        ? String(localized: "Other apps using this device can hear your processed voice, even with monitoring off.")
+                        : String(localized: "Stop input before starting the virtual microphone."))
+                        .font(.callout).foregroundStyle(MacInk.hint).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(8)
+        }
+    }
+
     private var inputHint: String {
+        if studio.sending != nil, studio.activity.capturing {
+            return String(localized: "Pause affects only the WAV. The virtual microphone stays live until you stop and save.")
+        }
         if studio.activity == .paused {
             return studio.tuning.listen
                 ? String(localized: "Recording is paused. The microphone and audio monitoring are still on.")

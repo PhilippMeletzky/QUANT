@@ -172,9 +172,9 @@
 "Left" = "Links";
 "Length from start" = "Länge ab Anfang";
 "Letter case" = "Groß- und Kleinschreibung";
-"Limit a single file download" = "Einzelnen Download begrenzen";
+"Limit downloads by file, app or Mac" = "Downloads für Datei, App oder Mac begrenzen";
 "Limit in MB" = "Limit in MB";
-"Limit the speed of a direct download started here. Traffic in other apps is unaffected." = "Begrenzt einen hier gestarteten Direktdownload. Andere Apps bleiben unberührt.";
+"Direct downloads work without setup. Other scopes need the optional network extension." = "Direktdownloads funktionieren sofort. Für Apps und den gesamten Mac ist die optionale Netzwerkerweiterung erforderlich.";
 "Limiter" = "Begrenzer";
 "Live OCR" = "Live-Texterkennung";
 "Live Translator" = "Live-Übersetzer";

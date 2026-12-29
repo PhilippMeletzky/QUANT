@@ -225,6 +225,58 @@ import ScreenCaptureKit
 }
 
 extension QCaptureTests {
+    @MainActor static func backgroundContinuity() async throws {
+        let phases: [CapturePhase] = [.idle, .picking, .starting, .running, .stopping]
+        for replay in [false, true] {
+            for optedIn in [false, true] {
+                let policy = CaptureContinuity(replay: replay, optedIn: optedIn)
+                for phase in phases {
+                    precondition(policy.keepsRunning(in: phase) == (replay && optedIn && phase == .running))
+                }
+            }
+        }
+
+        // A synthetic stream continues through two leave events only with the
+        // current session's opt-in. An interruption freezes it in either case.
+        let center = NotificationCenter()
+        let lifetime = CaptureLifetime(notifications: center)
+        let dark = try image(30), bright = try image(190)
+        for optedIn in [false, true] {
+            let policy = CaptureContinuity(replay: true, optedIn: optedIn)
+            let stream = try CaptureReplay(width: 320, height: 180, settings: CaptureSettings(history: 5),
+                                           progress: { _ in }, failed: { fatalError($0) })
+            var interrupted = false
+            let token = lifetime.begin {
+                interrupted = true
+                stream.freeze()
+            }
+            stream.queue.sync { stream.receive(dark, at: .zero) }
+            _ = try await stream.snapshot()
+            for tick in 1...2 {
+                if policy.keepsRunning(in: .running) {
+                    stream.queue.sync { stream.receive(bright, at: CMTime(value: Int64(tick), timescale: 1)) }
+                } else {
+                    stream.freeze()
+                }
+            }
+            let clip = try await stream.snapshot()
+            precondition(clip.video.last!.presentationTimeStamp == (optedIn ? CMTime(value: 2, timescale: 1) : .zero))
+            center.post(name: NSWorkspace.willSleepNotification, object: nil)
+            precondition(interrupted)
+            do {
+                try lifetime.check(token)
+                throw QError("An interrupted background replay remained valid.")
+            } catch is CancellationError {}
+            stream.queue.sync { stream.receive(dark, at: CMTime(value: 3, timescale: 1)) }
+            let frozen = try await stream.snapshot()
+            precondition(frozen.end == clip.end)
+            await stream.close()
+            let afterStop = try? await stream.snapshot()
+            precondition(afterStop == nil)
+        }
+        print("Background replay passed. Opt-in is limited to running replay; interruptions freeze and invalidate it.")
+    }
+
     @MainActor static func lifecycle() async throws {
         let center = NotificationCenter()
         let lifetime = CaptureLifetime(notifications: center)
@@ -909,6 +961,7 @@ extension QCaptureTests {
         let fm = FileManager.default
         try fm.createDirectory(at: scratch, withIntermediateDirectories: false)
         defer { try? fm.removeItem(at: scratch) }
+        try await backgroundContinuity()
         try await lifecycle()
         try await settingsAndPermissions()
         try await stagingSafety(scratch)

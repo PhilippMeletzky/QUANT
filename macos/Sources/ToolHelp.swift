@@ -26,7 +26,7 @@ extension MacTool {
         case "capture":
             "For a short demo, choose a window and turn the pointer on. Make a few seconds of test video, stop and check the sound before recording a longer take."
         case "clipping":
-            "Start the replay buffer before the event. Save a clip after it happens. Only the time already in the buffer is available."
+            "Start buffering before the event. To keep the last few seconds available while using other tools, turn on background clipping before you start. Use Clips in the menu bar to save or stop."
         case "screenshot":
             "For one window, turn off Save PNG and Copy to clipboard, then choose Select area or window. Check the preview for private details before saving or copying it."
         case "ocr":
@@ -52,7 +52,7 @@ extension MacTool {
         case "mixer":
             "Start audio in one app and find it here. Mix that app at a lower volume first. Stop mixing to return it to its original output."
         case "voice":
-            "Choose a short voice recording. Preview an effect and compare it with the original before exporting. The optional AI mode sends audio to your local server."
+            "For live effects, select a microphone, choose a virtual cable and click Start sending. Select the same cable as input in the other app. For a file, preview the effect before exporting. AI processing uses your local server."
         case "narration":
             "Choose Measure gain and speak at your usual distance for five seconds. Include a short pause. Review the suggestion, then choose Apply gain and make a short test recording."
         case "microphone":
@@ -76,7 +76,7 @@ extension MacTool {
         case "netcheck":
             "Pause large downloads, then run one test near the router and another at your desk. This measures the Mac’s internet connection. A phone streaming locally to QUANT uses a different path."
         case "limiter":
-            "Use a direct HTTPS link to a file you trust. Set a limit for this transfer. Other apps and browser downloads keep their own speeds."
+            "For a single file, paste a direct HTTPS link. With the optional network filter, choose an app or this Mac, start the limit and begin a new transfer."
         case "jpeg":
             "On a large picture, use Compare detail on small colored text before saving. For a screenshot with sharp edges, choose PNG in Convert image. JPEG can soften colored edges even at a high quality setting."
         case "cutout":
