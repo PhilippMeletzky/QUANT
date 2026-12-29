@@ -361,7 +361,9 @@ static OSStatus describe(AudioServerPlugInDriverRef ref, AudioObjectID id,
             case kAudioDevicePropertyTransportType: return word(value, kAudioDeviceTransportTypeVirtual);
             case kAudioDevicePropertyRelatedDevices: return word(value, Device);
             case kAudioDevicePropertyClockDomain:
-            case kAudioDevicePropertyWantsStreamFormatsRestored:
+            // The macOS 27 SDK names this selector kAudioDevicePropertyWantsStreamFormatsRestored.
+            // Answer the same query when the fixed 48 kHz driver is built with an older SDK.
+            case 'resf':
             case kAudioDevicePropertyIsHidden: return word(value, 0);
             case kAudioDevicePropertyClockIsStable:
             case kAudioDevicePropertyDeviceIsAlive: return word(value, 1);

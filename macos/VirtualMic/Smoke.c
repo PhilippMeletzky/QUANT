@@ -39,6 +39,11 @@ static UInt32 number(AudioObjectID id, UInt32 scope, UInt32 selector) {
 static void inspect(void) {
     device = number(kAudioObjectPlugInObject, Global, kAudioPlugInPropertyDeviceList);
     assert(device && number(device, Global, kAudioObjectPropertyClass) == kAudioDeviceClassID);
+#if defined(__MAC_27_0) && __MAC_OS_X_VERSION_MAX_ALLOWED >= __MAC_27_0
+    assert(!number(device, Global, kAudioDevicePropertyWantsStreamFormatsRestored));
+#else
+    assert(!number(device, Global, 'resf'));
+#endif
     CFStringRef uid, name;
     property(device, Global, kAudioDevicePropertyDeviceUID, &uid, sizeof(uid));
     property(device, Global, kAudioObjectPropertyName, &name, sizeof(name));
