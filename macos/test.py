@@ -25,21 +25,22 @@ SUITES = {
     "ColorsTests": ("Colors", "ColorRendering"),
     "PictureTests": "Pictures", "OnlineTests": "Online", "ScreenTests": ("Screen", "VisionText"),
     "MediaTests": MEDIA, "VideoCoverTests": MEDIA,
-    "MicrophoneTests": ("Microphone", "MicAI", "MicCalibration", "MicController", "MicNarration", "CaptureStorage"),
+    "MicrophoneTests": ("Microphone", "MicVirtual", "MicAI", "MicCalibration", "MicController", "MicNarration", "CaptureStorage"),
     "MixerTests": "Mixer", "PhoneTests": ("Phone", "PhonePage"), "BridgeFixtures": BRIDGE,
     "CaptureTests": ("Capture", "CaptureStorage"),
     "FileToolsTests": ("FileTools", "FilingRules", "VisualComparison", "MediaProbe"),
     "SystemToolsTests": ("ClickPlan", "DisplayAdjustment", "NetworkQuality"),
     "ClickerFlowTests": ("ClickPlan", "SharedInputAccess"), "ClickRateTests": "ClickRate",
     "PaperTests": ("Paper", "PaperPDF", "VisionText"), "RecoveryTests": "Recovery",
-    "PrivacyTests": ("Privacy", "LimitedDownload"), "CatalogTests": "*",
+    "TrafficTests": "TrafficPolicy",
+    "PrivacyTests": ("Privacy", "LimitedDownload", "TrafficPolicy"), "CatalogTests": "*",
 }
 
 DEFAULT_SUITES = tuple(SUITES)
 # No app, engine, staged tools or optional runtimes. Only the catalog fixture
 # reads bundle data, from a link to the checkout's ui directory.
 STANDALONE_SUITES = ("CatalogContractTests", "TextTests", "LibraryTests",
-                     "ClickerFlowTests", "ClickRateTests")
+                     "ClickerFlowTests", "ClickRateTests", "TrafficTests")
 # Includes real WebKit with generated frames, an ephemeral session and loopback only.
 for suite in ("PhoneAudioTimingTests", "CameraStreamTests", "BridgeVideoDecoderTests",
               "CameraVideoTests", "CameraWebTests", "MirrorEncoderTests"):

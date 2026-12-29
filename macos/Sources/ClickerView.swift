@@ -6,6 +6,7 @@ struct AutoClickerView: View {
     @StateObject private var clicker = PointerClicker()
     @State private var speed = "5"
     @State private var unit: ClickRate.Unit = .second
+    @State private var button: ClickButton = .left
     @State private var limited = false
     @State private var count = "100"
     @State private var granted = QInputAccess.pointer.granted
@@ -41,7 +42,7 @@ struct AutoClickerView: View {
                 ButtonSequenceView()
             } else {
                 settings
-                Text("Press Start, then hover over a spot in another app’s window within 3 seconds. Keep the pointer still to repeat left clicks.")
+                Text("Press Start, then hover over a spot in another app’s window within 3 seconds. Keep the pointer still to repeat the selected click.")
                     .fixedSize(horizontal: false, vertical: true)
                 Label("Hold Control or move the pointer to stop clicking.", systemImage: "stop.circle")
                     .font(.callout.weight(.medium))
@@ -60,12 +61,18 @@ struct AutoClickerView: View {
             granted = QInputAccess.pointer.granted
             if !granted && clicker.busy { clicker.stop() }
         }
+        .onReceive(NotificationCenter.default.publisher(for: QSession.windowClosed)) { _ in clicker.stop() }
         .onDisappear { clicker.stop() }
     }
 
     private var settings: some View {
         GroupBox {
             VStack(alignment: .leading, spacing: 12) {
+                Picker("Mouse button", selection: $button) {
+                    ForEach(ClickButton.allCases, id: \.self) { button in
+                        Text(button.title).tag(button)
+                    }
+                }
                 HStack {
                     Text("Clicks").fontWeight(.medium)
                     TextField("5", text: $speed)
@@ -105,7 +112,7 @@ struct AutoClickerView: View {
                 Button("Start", systemImage: "play.fill") {
                     granted = QInputAccess.pointer.granted
                     guard granted, !clicker.busy, validation == nil, let rate else { return }
-                    clicker.start(rate: rate, limit: limit)
+                    clicker.start(rate: rate, limit: limit, button: button)
                 }
                 .buttonStyle(.borderedProminent).disabled(!granted || validation != nil)
             }

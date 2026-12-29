@@ -200,6 +200,11 @@ struct MacFavoriteStorage {
     func go(_ destination: MacLocation) { navigate(.page(destination)) }
     func back() { navigate(.back) }
     func search() { navigate(.search) }
+    func openCapture(replay: Bool) {
+        let id = replay ? "clipping" : "capture"
+        guard selected?.id != id, let tool = try? MacCatalog.bundled.get().tool(id) else { return }
+        navigate(.tool(tool))
+    }
 
     private func navigate(_ route: Route) {
         guard !showingGuide else { return }

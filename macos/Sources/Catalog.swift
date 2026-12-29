@@ -58,7 +58,7 @@ extension MacTool {
         "voice": "Effects run on this Mac. AI processing requires your own local w-okada server.",
         "uninstall": "Inspect apps and their associated files. Protected apps cannot be removed.",
         "restore": "Use Finder to put items back or copy files from a readable backup.",
-        "limiter": "Limit the speed of a direct download started here. Traffic in other apps is unaffected.",
+        "limiter": "Direct downloads work without setup. Other scopes need the optional network extension.",
         "antiscreenshare": "A visible cover hides this display locally as well. A window shared separately may remain visible."
     ]
 
@@ -81,7 +81,7 @@ extension MacTool {
         case "display": title = "Display colour"; sub = "Preview and apply display colours"
         case "antiscreenshare": title = "Display Cover"; sub = "Shared windows may stay visible"
         case "mono": hint = "Mix combines the channels. Left and Right keep only the chosen channel."
-        case "limiter": title = "Download Limiter"; sub = "Limit a single file download"
+        case "limiter": title = "Download Limiter"; sub = "Limit downloads by file, app or Mac"
         case "paper": sub = "Export, merge, scan and shrink"
         case "netcheck": sub = "Download, upload and latency"
         case "capture": sub = "Screen, window and audio"

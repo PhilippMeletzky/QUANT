@@ -361,7 +361,7 @@ private final class LimiterServer {
         try check(panels.count == before, "A disappearing display must not cover an unintended one.")
         try check(!cover.message.isEmpty, "Unplugging a display just before Start produced no feedback.")
 
-        let events = [(app, NSApplication.willHideNotification), (app, QSession.quitRequested),
+        let events = [(app, NSApplication.willHideNotification), (app, QSession.quitRequested), (app, QSession.windowClosed),
                       (app, NSApplication.willTerminateNotification),
                       (workspace, NSWorkspace.sessionDidResignActiveNotification), (workspace, NSWorkspace.willSleepNotification),
                       (workspace, NSWorkspace.screensDidSleepNotification)]
@@ -376,7 +376,7 @@ private final class LimiterServer {
             center.post(name: event, object: nil)
             try check(cover.interval == nil && current.closeCount == 1, "Ignored \(event.rawValue).")
         }
-        try check(audioEvents == [QSession.quitRequested, NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.willSleepNotification],
+        try check(audioEvents == [QSession.quitRequested, QSession.windowClosed, NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.willSleepNotification],
                   "A display-only interruption must preserve the mix.")
         cover.start(duration: .thirtySeconds)
         panels.last?.stop?()

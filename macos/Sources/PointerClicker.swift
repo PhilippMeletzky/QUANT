@@ -22,7 +22,7 @@ final class PointerClicker: NSObject, ObservableObject {
     private var panel: NSPanel?
     private weak var label: NSTextField?
 
-    func start(rate: ClickRate, limit: Int?) {
+    func start(rate: ClickRate, limit: Int?, button: ClickButton = .left) {
         guard !busy else { return }
         guard limit.map({ $0 > 0 }) ?? true else { status = String(localized: "Enter a positive click count."); return }
         guard QInputAccess.pointer.granted else { status = String(localized: "Allow QUANT to control the pointer in System Settings."); return }
@@ -57,7 +57,7 @@ final class PointerClicker: NSObject, ObservableObject {
                 try validate()
                 target = try capture()
                 try await rate.run(limit: limit) { ordinal in
-                    try postClick()
+                    try postClick(button: button)
                     status = limit.map { String(localized: "Sent \(ordinal) of \($0) clicks") } ?? String(localized: "Clicks sent · \(ordinal)")
                 }
                 try Task.checkCancellation()
@@ -125,7 +125,7 @@ final class PointerClicker: NSObject, ObservableObject {
         return Target(point: point, window: number, app: app)
     }
 
-    private func postClick() throws {
+    private func postClick(button: ClickButton) throws {
         try validate()
         guard QInputAccess.pointer.granted else { throw QError("Pointer click access was lost.") }
         guard NSEvent.pressedMouseButtons == 0 else { throw QError("Stopped because a mouse button is down.") }
@@ -136,19 +136,12 @@ final class PointerClicker: NSObject, ObservableObject {
         }
         // AppKit uses the bottom left of the primary display, Quartz the top left.
         let location = CGPoint(x: current.point.x, y: top - current.point.y)
-        guard let down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown,
-                                 mouseCursorPosition: location, mouseButton: .left),
-              let up = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp,
-                               mouseCursorPosition: location, mouseButton: .left) else {
+        guard let events = button.events(at: location) else {
             throw QError("Couldn’t create a pointer click.")
         }
-        down.flags = []
-        up.flags = []
-        down.setIntegerValueField(.mouseEventClickState, value: 1)
-        up.setIntegerValueField(.mouseEventClickState, value: 1)
         try validate()
-        down.post(tap: .cghidEventTap)
-        up.post(tap: .cghidEventTap)
+        events.down.post(tap: .cghidEventTap)
+        events.up.post(tap: .cghidEventTap)
     }
 
     private func showPanel(on screen: NSScreen) {

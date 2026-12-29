@@ -29,6 +29,25 @@ enum CaptureSaveKey: String, CaseIterable {
     var chord: String? { code == nil ? nil : "⌃⌥⌘" + rawValue }
 }
 
+enum CapturePhase: String {
+    case idle = "Ready"
+    case picking = "Choose a source in macOS"
+    case starting = "Starting capture…"
+    case running = "Capturing"
+    case stopping = "Finishing capture…"
+}
+
+// Background continuation belongs to the current replay session. A pending
+// picker, a starting stream, and a recording never keep the app open.
+struct CaptureContinuity {
+    var replay = false
+    var optedIn = false
+
+    func keepsRunning(in phase: CapturePhase) -> Bool {
+        replay && optedIn && phase == .running
+    }
+}
+
 struct CaptureSettings {
     static let longHistory = 120
     static let replayHistories = [5, 10, 15, 30, 45, 60, longHistory]

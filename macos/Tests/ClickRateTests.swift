@@ -1,10 +1,12 @@
+import CoreGraphics
 import Foundation
 
-// Only record timestamps in memory. No input events or accessibility access.
+// Test timestamps and unposted Quartz events in memory. No accessibility access.
 @main
 @MainActor
 enum ClickRateTests {
     static func main() async throws {
+        buttons()
         let slow = ClickRate(value: 1, unit: .minute)!
         precondition(slow.interval == .seconds(60))
         precondition(ClickRate(value: 1, unit: .second)!.interval == .seconds(1))
@@ -27,7 +29,29 @@ enum ClickRateTests {
 
         try await pacing()
         try await cancellation(slow)
-        print("Click rate bounds, intervals, pacing after a stall, limits, errors and cancellation passed.")
+        print("Click button events, rate bounds, intervals, pacing after a stall, limits, errors and cancellation passed.")
+    }
+
+    static func buttons() {
+        // Create events in memory only. Never post them or request input access.
+        let expected: [(ClickButton, CGEventType, CGEventType, Int64)] = [
+            (.left, .leftMouseDown, .leftMouseUp, 0),
+            (.right, .rightMouseDown, .rightMouseUp, 1),
+            (.middle, .otherMouseDown, .otherMouseUp, 2),
+            (.button4, .otherMouseDown, .otherMouseUp, 3),
+            (.button5, .otherMouseDown, .otherMouseUp, 4),
+        ]
+        precondition(ClickButton.allCases == expected.map(\.0))
+        let point = CGPoint(x: 12, y: 34)
+        for (button, down, up, number) in expected {
+            guard let events = button.events(at: point) else { preconditionFailure("Could not create test events") }
+            precondition(events.down.type == down && events.up.type == up)
+            for event in [events.down, events.up] {
+                precondition(event.getIntegerValueField(.mouseEventButtonNumber) == number)
+                precondition(event.getIntegerValueField(.mouseEventClickState) == 1)
+                precondition(event.location == point && event.flags.isEmpty)
+            }
+        }
     }
 
     static func pacing() async throws {
