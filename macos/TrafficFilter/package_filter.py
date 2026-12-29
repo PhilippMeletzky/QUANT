@@ -113,6 +113,7 @@ def build(source, destination, signed):
     team = settings[0] if settings else "UNSIGNED00"
     info = plistlib.loads((source / "Contents/Info.plist").read_bytes())
     if (info["CFBundleIdentifier"] != HOST_ID or info["CFBundleExecutable"] != "QUANT"
+            or info.get("QUANTExperimentalLimiter")
             or (source / "Contents/Library/SystemExtensions").exists()
             or any(p.is_symlink() or p.suffix == ".provisionprofile" for p in source.rglob("*"))):
         raise ValueError("Use an ordinary QUANT.app from macos/build.sh.")

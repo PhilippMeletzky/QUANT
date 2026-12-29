@@ -58,14 +58,14 @@ extension MacTool {
         "voice": "Effects run on this Mac. AI processing requires your own local w-okada server.",
         "uninstall": "Inspect apps and their associated files. Protected apps cannot be removed.",
         "restore": "Use Finder to put items back or copy files from a readable backup.",
-        "limiter": "Direct downloads work without setup. Other scopes need the optional network extension.",
+        "limiter": "Direct downloads work without setup. App and Mac limits depend on your build and require approval.",
         "antiscreenshare": "A visible cover hides this display locally as well. A window shared separately may remain visible."
     ]
 
     mutating func adapt() {
         switch id {
         case "mega": sub = "Convert files in batches"
-        case "clicker": sub = "Set clicks per second or minute"
+        case "clicker": sub = "Repeat clicks or key presses"
         case "voice": title = "Voice Changer"; sub = "Effects and optional local AI"
         case "wifimic": title = "Phone Microphone"; sub = "Play phone audio on your Mac"
         case "wificam": sub = "Phone camera for OBS"
@@ -178,7 +178,7 @@ struct MacCatalog {
         "ocr":"texterkennung bildschirmtext", "translate":"übersetzer übersetzen übersetzung sprache",
         "cutout":"hintergrund entfernen freistellen", "phone":"handy dateien teilen", "disk":"speicherplatz festplatte",
         "screenshot":"bildschirmfoto aufnehmen", "microphone":"mikrofon",
-        "narration":"sprache aufnehmen sprachaufnahme stimmenaufnahme", "clicker":"autoklicker auto klicker maus klicken klicks wiederholen",
+        "narration":"sprache aufnehmen sprachaufnahme stimmenaufnahme", "clicker":"autoklicker auto klicker maus klicken klicks wiederholen taste tastatur tastendruck keyboard keypress",
         "sorter":"sortieren ordner", "duplicate":"doppelte dateien duplikate", "qr":"qr code erstellen",
         "limiter":"begrenzen", "watch":"stoppuhr", "countdown":"timer", "password":"passwort", "units":"größen umrechnen",
         "uninstall":"uninstaller deinstallieren", "antiscreenshare":"anti screen share privacy cover bildschirmschutz bildschirm schwärzen",

@@ -70,13 +70,17 @@ extension MacTool {
         case "uninstall":
             "Inspect an app and reveal related files in Finder first. Other apps may still need them. Moving the app to the Trash is a separate step."
         case "clicker":
-            "Try one click per second on a counter with Stop after set to 3. In Advanced button sequences, review every button before starting. Hold Control or use Stop to end either mode."
+            "Try Keyboard in a blank document. Choose E, set one press per second and Stop after to 3. Press Start and click in the document during the countdown. Hold Control to stop early."
         case "antiscreenshare":
             "Try the cover before your meeting and verify the result from a second device. A separately shared window can still be visible."
         case "netcheck":
             "Pause large downloads, then run one test near the router and another at your desk. This measures the Mac’s internet connection. A phone streaming locally to QUANT uses a different path."
         case "limiter":
+            #if QUANT_EXPERIMENTAL_LIMITER
+            "One file needs no approval. For one app or this Mac, choose Allow for this session to start more limits without another prompt. Leaving the tool stops the limit. End approval closes the helper."
+            #else
             "For a single file, paste a direct HTTPS link. With the optional network filter, choose an app or this Mac, start the limit and begin a new transfer."
+            #endif
         case "jpeg":
             "On a large picture, use Compare detail on small colored text before saving. For a screenshot with sharp edges, choose PNG in Convert image. JPEG can soften colored edges even at a high quality setting."
         case "cutout":

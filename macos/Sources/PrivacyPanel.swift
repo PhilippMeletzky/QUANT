@@ -25,7 +25,12 @@ private struct LimitedDownloadView: View {
 
     private enum Scope { case file, app, mac }
     @State private var scope = Scope.file
+    #if QUANT_EXPERIMENTAL_LIMITER
+    @ObservedObject private var filter = TrafficController.shared
+    #else
     @StateObject private var filter = TrafficController()
+    #endif
+    @State private var confirmingTemporaryLimit = false
     @State private var apps: [NSRunningApplication] = []
     @State private var pid: pid_t = 0
 
@@ -46,7 +51,7 @@ private struct LimitedDownloadView: View {
             .disabled(job != nil || filter.busy || filter.active)
             .onChange(of: scope) {
                 if scope != .file { filter.updateState() }
-                if scope == .app && filter.service != nil { refreshApps() }
+                if scope == .app && (filter.service != nil || filter.offersTemporaryLimit) { refreshApps() }
             }
             if scope == .file {
                 Text("Set an average speed limit for one file you download here. Short bursts can exceed the limit. Other apps and existing downloads are unaffected.")
@@ -55,11 +60,19 @@ private struct LimitedDownloadView: View {
                 Text("Applies to new TCP and UDP downloads. Leaving this tool stops the limit. The filter remains enabled until you disable it.")
                     .foregroundStyle(MacInk.hint)
             }
-            if scope == .file || filter.service != nil {
+            if scope == .file || filter.service != nil || filter.offersTemporaryLimit {
                 settings(link: link, rate: rate)
             }
             if scope == .file { transfer(link, rate: rate) }
             else { systemLimit(rate: rate) }
+            if filter.sessionApproved {
+                HStack {
+                    Label("Limiter approved for this session", systemImage: "checkmark.shield")
+                        .foregroundStyle(MacInk.hint)
+                    Spacer()
+                    Button("End approval") { filter.endTemporaryApproval() }
+                }
+            }
         }
         .fileOperation(.downloading, task: $job)
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didTerminateApplicationNotification)) { note in
@@ -67,7 +80,10 @@ private struct LimitedDownloadView: View {
             filter.stopIfTargetQuit(note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)
             if selectedApp == nil { pid = 0 }
         }
-        .onReceive(QSession.interruptionsPublisher) { _ in filter.stop() }
+        .onReceive(QSession.interruptionsPublisher) { _ in
+            // Temporary sessions also observe interruptions while this view is gone.
+            if !filter.offersTemporaryLimit { filter.stop() }
+        }
         .onDisappear { filter.stop() }
     }
 
@@ -101,8 +117,13 @@ private struct LimitedDownloadView: View {
                         Button("Refresh", systemImage: "arrow.clockwise") { refreshApps() }
                             .labelStyle(.iconOnly)
                     }
-                    Text("Only connections attributed to the selected process count. Separate helpers may use their own connections.")
-                        .font(.callout).foregroundStyle(MacInk.hint)
+                    if filter.offersTemporaryLimit {
+                        Text("Uses the app’s current ports. Short transfers and helper processes can escape the limit. Other traffic using the same ports may slow down.")
+                            .font(.callout).foregroundStyle(MacInk.hint)
+                    } else {
+                        Text("Only connections attributed to the selected process count. Separate helpers may use their own connections.")
+                            .font(.callout).foregroundStyle(MacInk.hint)
+                    }
                     Divider()
                 }
                 HStack {
@@ -125,7 +146,11 @@ private struct LimitedDownloadView: View {
                         Text("\(rate.formatted()) B/s").monospacedDigit().foregroundStyle(MacInk.hint)
                     }
                 }
-                if rate == nil { Text("Enter a speed from \(unit.range).").foregroundStyle(MacInk.warning) }
+                if scope != .file, filter.offersTemporaryLimit {
+                    if rate.map(filter.temporaryRateAllowed) != true {
+                        Text("Enter 0.1–2,000 Mbps or 0.0125–250 MB/s.").foregroundStyle(MacInk.warning)
+                    }
+                } else if rate == nil { Text("Enter a speed from \(unit.range).").foregroundStyle(MacInk.warning) }
                 if scope == .file {
                     LabeledContent("Save to") {
                         Text(Q.outputDirectory.path).lineLimit(1).truncationMode(.middle).help(Q.outputDirectory.path)
@@ -145,7 +170,9 @@ private struct LimitedDownloadView: View {
     }
 
     @ViewBuilder private func systemLimit(rate: Int?) -> some View {
-        if filter.service == nil {
+        if filter.offersTemporaryLimit {
+            temporaryLimit(rate: rate)
+        } else if filter.service == nil {
             Label("Network extension required", systemImage: "puzzlepiece.extension")
                 .font(.headline)
             Text("This build supports direct downloads. Limiting other apps requires a Developer ID build with the QUANT network extension and your approval in System Settings.")
@@ -177,6 +204,61 @@ private struct LimitedDownloadView: View {
                 }
             }
             if !filter.status.isEmpty { Text(filter.status).textSelection(.enabled) }
+        }
+    }
+
+    @ViewBuilder private func temporaryLimit(rate: Int?) -> some View {
+        if filter.sessionApproved || filter.active {
+            Label("Experimental · Temporary limit", systemImage: "exclamationmark.shield")
+                .font(.headline)
+        } else {
+            Label("Experimental · Administrator approval required", systemImage: "exclamationmark.shield")
+                .font(.headline)
+        }
+        if scope == .mac {
+            Text("Limits incoming TCP and UDP traffic for everyone on this Mac, including calls and streaming.")
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        Text("Uses the macOS packet filter temporarily. It may interfere with other network tools. Stop the limit before switching networks.")
+            .fixedSize(horizontal: false, vertical: true).foregroundStyle(MacInk.hint)
+        HStack {
+            if filter.active {
+                Button("Stop limiting", role: .destructive) { filter.stop() }
+            } else if filter.busy {
+                ProgressView().controlSize(.small)
+                Button("Cancel") { filter.endTemporaryApproval() }
+            } else if filter.sessionApproved {
+                Button("Start limiting") { beginLimit(rate, approval: .existing) }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(rate.map(filter.temporaryRateAllowed) != true || (scope == .app && selectedApp == nil))
+            } else {
+                Button("Start temporary limit…") { confirmingTemporaryLimit = true }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(rate.map(filter.temporaryRateAllowed) != true || (scope == .app && selectedApp == nil))
+                    .confirmationDialog("Allow a temporary network change?", isPresented: $confirmingTemporaryLimit,
+                                        titleVisibility: .visible) {
+                        Button("Allow for this session") { beginLimit(rate, approval: .session) }
+                        Button("Allow just once") { beginLimit(rate, approval: .once) }
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        let name = scope == .mac ? String(localized: "This Mac") : selectedApp?.localizedName ?? ""
+                        Text("\(name) · \(speed) \(unit.rawValue)\n\nSession approval lets you start new limits for one app or this Mac until you quit QUANT or your Mac sleeps. Only macOS handles your password.")
+                    }
+            }
+        }
+        if !filter.status.isEmpty { Text(filter.status).textSelection(.enabled) }
+    }
+
+    private func beginLimit(_ rate: Int?, approval: TrafficController.Approval) {
+        guard let rate else { return }
+        switch scope {
+        case .app:
+            guard let selectedApp else { return }
+            filter.startTemporary(rate: rate, app: selectedApp, approval: approval)
+        case .mac:
+            filter.startTemporary(rate: rate, app: nil, approval: approval)
+        case .file:
+            break
         }
     }
 

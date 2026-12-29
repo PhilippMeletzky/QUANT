@@ -18,7 +18,7 @@ enum GuidePermission: String, CaseIterable {
     var title: LocalizedStringKey {
         switch self {
         case .screen: "Screen & System Audio Recording"
-        case .pointer: "Pointer control"
+        case .pointer: "Mouse and keyboard control"
         case .microphone: "Microphone"
         }
     }
@@ -26,7 +26,7 @@ enum GuidePermission: String, CaseIterable {
     var reason: LocalizedStringKey {
         switch self {
         case .screen: "Wi-Fi Speaker needs the combined permission to send Mac audio. Live OCR uses it to read a screen area."
-        case .pointer: "Remote Touchpad and Auto clicker can move the pointer and click across apps."
+        case .pointer: "Remote Touchpad and Auto clicker can send clicks and key presses to other apps."
         case .microphone: "Record your voice, include it in a screen recording or send effects to a virtual microphone. Sharing starts only when you choose Start sending."
         }
     }

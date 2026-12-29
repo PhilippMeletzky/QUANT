@@ -30,7 +30,7 @@ SUITES = {
     "CaptureTests": ("Capture", "CaptureStorage"),
     "FileToolsTests": ("FileTools", "FilingRules", "VisualComparison", "MediaProbe"),
     "SystemToolsTests": ("ClickPlan", "DisplayAdjustment", "NetworkQuality"),
-    "ClickerFlowTests": ("ClickPlan", "SharedInputAccess"), "ClickRateTests": "ClickRate",
+    "ClickerFlowTests": ("ClickPlan", "SharedInputAccess"), "ClickRateTests": ("ClickRate", "ClickKey"),
     "PaperTests": ("Paper", "PaperPDF", "VisionText"), "RecoveryTests": "Recovery",
     "TrafficTests": "TrafficPolicy",
     "PrivacyTests": ("Privacy", "LimitedDownload", "TrafficPolicy"), "CatalogTests": "*",

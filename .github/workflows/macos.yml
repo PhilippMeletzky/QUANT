@@ -2,7 +2,7 @@ name: Native macOS
 
 on:
   push:
-    branches: [main, ci/macos-lab]
+    branches: [main]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -71,6 +71,10 @@ jobs:
           esac
           test "$(rustc -vV | sed -n 's/^host: //p')" = "$target"
 
+      - name: Simulate temporary download limits without administrator privileges
+        # Keep the fixture's private Unix socket path short on both runners.
+        run: TMPDIR=/tmp /usr/bin/python3 macos/Tests/TemporaryLimitTests.py -v
+
       - name: Check shared code and native Rust contracts
         run: |
           set -euo pipefail
@@ -109,6 +113,17 @@ jobs:
 
       - name: Build and inspect the network filter without installing it
         run: macos/TrafficFilter/build.sh --stage dist/macos/QUANT.app "$RUNNER_TEMP/filter/QUANT.app"
+
+      - name: Compile the opt-in limiter outside the release package
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/limiter-compile"
+          QUANT_EXPERIMENTAL_LIMITER=1 SWIFT_OPT=-Onone macos/build.sh "$out"
+          test "$(plutil -extract QUANTExperimentalLimiter raw "$out/QUANT.app/Contents/Info.plist")" = true
+          if plutil -extract QUANTExperimentalLimiter raw dist/macos/QUANT.app/Contents/Info.plist >/dev/null 2>&1; then
+            echo "Unexpected experimental limiter flag in the standard package." >&2
+            exit 1
+          fi
 
       - name: Test decoded media with pinned FFmpeg
         if: github.event_name == 'workflow_dispatch' && inputs.media && matrix.arch == 'arm64'

@@ -174,7 +174,7 @@
 "Letter case" = "Groß- und Kleinschreibung";
 "Limit downloads by file, app or Mac" = "Downloads für Datei, App oder Mac begrenzen";
 "Limit in MB" = "Limit in MB";
-"Direct downloads work without setup. Other scopes need the optional network extension." = "Direktdownloads funktionieren sofort. Für Apps und den gesamten Mac ist die optionale Netzwerkerweiterung erforderlich.";
+"Direct downloads work without setup. App and Mac limits depend on your build and require approval." = "Direktdownloads funktionieren sofort. Ob du eine App oder den Mac begrenzen kannst, hängt von der Version ab und erfordert eine Freigabe.";
 "Limiter" = "Begrenzer";
 "Live OCR" = "Live-Texterkennung";
 "Live Translator" = "Live-Übersetzer";
@@ -274,7 +274,7 @@
 "Send & receive via QR" = "Per QR senden & empfangen";
 "Separate tracks" = "Spuren trennen";
 "Separate voice and background" = "Stimme und Hintergrund trennen";
-"Set clicks per second or minute" = "Klicks pro Sekunde oder Minute";
+"Repeat clicks or key presses" = "Klicks oder Tastendrücke wiederholen";
 "Setting" = "Einstellung";
 "Shadows, colour & profiles" = "Schatten, Farben & Profile";
 "Share a temporary link on a trusted local network. No relay server is used." = "Teilt einen zeitlich begrenzten Link im vertrauenswürdigen LAN. Es wird kein Relay-Server verwendet.";

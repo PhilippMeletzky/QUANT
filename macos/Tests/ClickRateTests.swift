@@ -1,5 +1,5 @@
-import CoreGraphics
-import Foundation
+import AppKit
+import Carbon.HIToolbox
 
 // Test timestamps and unposted Quartz events in memory. No accessibility access.
 @main
@@ -7,6 +7,7 @@ import Foundation
 enum ClickRateTests {
     static func main() async throws {
         buttons()
+        keys()
         let slow = ClickRate(value: 1, unit: .minute)!
         precondition(slow.interval == .seconds(60))
         precondition(ClickRate(value: 1, unit: .second)!.interval == .seconds(1))
@@ -29,7 +30,53 @@ enum ClickRateTests {
 
         try await pacing()
         try await cancellation(slow)
-        print("Click button events, rate bounds, intervals, pacing after a stall, limits, errors and cancellation passed.")
+        print("Mouse and keyboard events, input guards, rates, pacing, limits, errors and cancellation passed.")
+    }
+
+    static func keys() {
+        func key(_ code: Int, _ text: String, _ flags: NSEvent.ModifierFlags = [], held: Bool = false) -> ClickKey? {
+            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+                                        windowNumber: 0, context: nil, characters: text, charactersIgnoringModifiers: text,
+                                        isARepeat: held, keyCode: CGKeyCode(code))!
+            return ClickKey(event: event)
+        }
+        let germanZ = key(kVK_ANSI_Y, "z")!
+        precondition(germanZ.title == "Z" && germanZ.id == kVK_ANSI_Y)
+        precondition(key(kVK_ANSI_Minus, "ß")?.title == "ß")
+        precondition(key(kVK_ANSI_Equal, "")?.title.isEmpty == false)
+        precondition(key(kVK_ANSI_E, "e", held: true) == nil)
+        for flag: NSEvent.ModifierFlags in [.command, .control, .option, .shift] {
+            precondition(key(kVK_ANSI_E, "e", flag) == nil)
+        }
+        for code in [kVK_CapsLock, kVK_Function, kVK_VolumeUp, kVK_VolumeDown, kVK_Mute, 0x7f] {
+            precondition(key(code, "") == nil)
+        }
+        let named = ClickKey.special + ClickKey.functions
+        let namedIDs = Set((named + ClickKey.modifiers).map(\.id))
+        precondition(namedIDs.count == named.count + ClickKey.modifiers.count)
+        precondition(ClickKey.functions.count == 20 && ClickKey.modifiers.count == 8)
+        for item in named { precondition(key(Int(item.id), "") == item) }
+        let pad = key(kVK_ANSI_Keypad1, "1", .numericPad)!
+        precondition(pad.events()!.down.flags.contains(.maskNumericPad))
+        for item in named + [germanZ, pad, key(kVK_ANSI_E, "e")!] {
+            let events = item.events()!
+            precondition(events.down.type == .keyDown && events.up.type == .keyUp)
+            for event in [events.down, events.up] {
+                precondition(event.getIntegerValueField(.keyboardEventKeycode) == Int64(item.id))
+            }
+        }
+        for modifier in ClickKey.modifiers {
+            let events = modifier.events()!
+            precondition(events.down.type == .flagsChanged && events.up.type == .flagsChanged)
+            precondition(!events.down.flags.isEmpty && events.up.flags.isEmpty)
+        }
+        precondition(ClickKey.canSend(secure: false, flags: [], active: true, frontmost: true))
+        precondition(!ClickKey.canSend(secure: true, flags: [], active: true, frontmost: true))
+        precondition(!ClickKey.canSend(secure: false, flags: [], active: false, frontmost: true))
+        precondition(!ClickKey.canSend(secure: false, flags: [], active: true, frontmost: false))
+        for flag: CGEventFlags in [.maskShift, .maskControl, .maskCommand, .maskAlternate, .maskSecondaryFn] {
+            precondition(!ClickKey.canSend(secure: false, flags: flag, active: true, frontmost: true))
+        }
     }
 
     static func buttons() {

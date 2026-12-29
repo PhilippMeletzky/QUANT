@@ -98,3 +98,61 @@ start the limit and open fresh connections. Compare simultaneous downloads in
 the selected process and a second process. Repeat with the whole Mac selected.
 Verify recovery on stop, sleep, target exit and QUANT exit. Check the baseline
 again after disabling the filter.
+
+## Temporary local experiment
+
+The standard build leaves this out. For an ad hoc local test build, run
+
+```sh
+QUANT_EXPERIMENTAL_LIMITER=1 QUANT_SIGN_IDENTITY=- macos/build.sh dist/limiter-test
+```
+
+Building or opening the app leaves the network alone. Choose **Download Limiter**
+→ **One app** or **This Mac**, set a speed between 0.1 and 2,000 Mbps, and
+select **Start temporary limit…**. Review the scope and speed before continuing
+to the macOS administrator prompt. **One file** needs no administrator approval.
+
+- **Allow just once** closes the helper when you stop the limit.
+- **Allow for this session** lets you stop, choose a different rate or target,
+  and start again without another administrator prompt. Leaving the tool
+  stops the limit. No limit restarts automatically. The same helper remains
+  available for either **One app** or **This Mac** until you choose **End
+  approval**, close the window, quit, switch users or put the display or
+  Mac to sleep. An interruption or failed cleanup can end approval earlier.
+
+Only macOS handles authentication. QUANT stores no password, installs no
+background service and carries no approval over to a new app launch.
+Stop the limit before switching networks.
+
+This mode uses PF and dummynet, inspired by [@pytrck’s implementation in #72](https://github.com/pytrck/QUANT/blob/87c743db51de2a32da666d3fd5dcfa2f2e807e2a/src/macos/limiter.rs).
+Apple [advises against using PF in widely distributed apps](https://developer.apple.com/documentation/technotes/tn3165-packet-filter-is-not-api).
+System services and other apps may change the same rules. Existing configurations
+can conflict, and a macOS update can change this behavior.
+
+- **This Mac** shares a single limit across inbound TCP and UDP traffic outside
+  the loopback interface. Other users, video calls and streams can be affected.
+- **One app** follows the selected process while its PID, start time and owner
+  still match. Only connected local ports are passed to the helper. No matching
+  ports means no rule. Short connections and separate helpers can be missed.
+  TCP and UDP are matched separately. Reused or shared ports can still include
+  unrelated traffic. This is an approximation, especially for browsers.
+- The temporary helper uses a private Unix socket, a session-specific PF
+  anchor and a randomly selected pipe number. It refuses to start on an
+  unexpected hook, an occupied lock or a nonempty dummynet list. These
+  checks cannot reserve the system-wide pipe namespace against other apps.
+  Stopping, leaving the panel and target exit end the active limit. The
+  helper must release its rules, pipe, PF reference and lock before accepting
+  a new run. While idle it waits on the existing socket without polling ports.
+  Starting another limit checks for conflicts again. A broken connection
+  ends the helper. Five seconds without an update during an active limit
+  triggers cleanup.
+- Force-killing the privileged helper or changing the rules externally can
+  interrupt cleanup. If the app cannot confirm the network state, stop the test
+  and have the machine's administrator check the configuration. Avoid flushing
+  unrelated rules or disabling the system packet filter.
+
+Run `python3 macos/Tests/TemporaryLimitTests.py` as a regular user to exercise
+the helper protocol with simulated system tools. Live approval, rate accuracy,
+interaction with other network tools and recovery on real hardware need a
+separate, explicitly authorized test. Use the signed Network Extension path
+for distribution.

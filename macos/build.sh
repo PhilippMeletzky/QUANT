@@ -14,6 +14,10 @@ case "$QUANT_ARCH" in
     *) echo 'QUANT_ARCH must be arm64, x86_64 or universal.' >&2; exit 1 ;;
 esac
 export QUANT_ARCH
+if [[ "${QUANT_EXPERIMENTAL_LIMITER:-0}" == 1 && "${QUANT_SIGN_IDENTITY:--}" != "-" ]]; then
+    echo "The temporary PF limiter is only for local, ad hoc builds." >&2
+    exit 1
+fi
 if [[ -z "${DEVELOPER_DIR:-}" && -d /Applications/Xcode.app/Contents/Developer ]]; then
     export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 fi
@@ -43,6 +47,9 @@ resources="$app/Contents/Resources"
 mkdir -p "$app/Contents/MacOS" "$resources/"{ui,tools,licenses} "$stage/QUANT.iconset"
 python3 macos/source-stamp.py > "$resources/build-inputs.sha256"
 cp macos/Info.plist "$app/Contents/"
+if [[ "${QUANT_EXPERIMENTAL_LIMITER:-0}" == 1 ]]; then
+    plutil -insert QUANTExperimentalLimiter -bool YES "$app/Contents/Info.plist"
+fi
 plutil -lint "$app/Contents/Info.plist"
 cp ui/{en.json,converter.json,symbols.json,icons.json,mark.png,mobile.html,bridge.cjs,mac-camera.js,mac-mirror.js} "$resources/ui/"
 for localization in macos/Resources/*.lproj; do
@@ -142,6 +149,9 @@ strings=()
 # Diagnose crossings at the SDK boundary without changing language mode.
 # Local builds may use a newer SDK with newly deprecated APIs.
 swift_checks=(-swift-version 5 -strict-concurrency=complete)
+if [[ "${QUANT_EXPERIMENTAL_LIMITER:-0}" == 1 ]]; then
+    swift_checks+=(-D QUANT_EXPERIMENTAL_LIMITER)
+fi
 if [[ "${QUANT_WARNINGS_AS_ERRORS:-0}" == 1 ]]; then
     swift_checks+=(-warnings-as-errors)
 fi
