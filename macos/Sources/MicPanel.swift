@@ -392,7 +392,7 @@ struct MicPanel: View {
             ? value.wrappedValue.formatted(.number.precision(.fractionLength(1)))
             : String(Int(value.wrappedValue))
         return HStack {
-            Text(title).frame(width: 84, alignment: .leading)
+            Text(title).frame(width: 100, alignment: .leading)
             QStepSlider(title, value: value, in: range, step: step, unit: unit)
                 .frame(maxWidth: .infinity, minHeight: 22)
             Text("\(value.wrappedValue > 0 && unit != "%" ? "+" : "")\(number) \(unit)")

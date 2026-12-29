@@ -319,7 +319,7 @@ final class CaptureReplay: NSObject, SCStreamOutput, @unchecked Sendable {
     private var lastEncoded = CMTime.invalid
     private var lastKey = CMTime.invalid
 
-    init(width: Int, height: Int, settings: CaptureSettings,
+    init(width: Int, height: Int, settings: CaptureSettings, automaticIdleFrames: Bool = true,
          progress: @escaping @Sendable (Int) -> Void, failed: @escaping @Sendable (String) -> Void) throws {
         self.failed = failed
         let fps = settings.replayFrameRate
@@ -349,6 +349,8 @@ final class CaptureReplay: NSObject, SCStreamOutput, @unchecked Sendable {
             throw QError("This capture size or frame rate is unavailable. Try a smaller size or lower frame rate.")
         }
         encoder = session
+        // A caller supplying a synthetic timeline drives advanceIdle itself.
+        guard automaticIdleFrames else { return }
         let tick = DispatchSource.makeTimerSource(queue: queue)
         tick.schedule(deadline: .now() + .milliseconds(250), repeating: .milliseconds(250))
         tick.setEventHandler { [weak self] in self?.repeatStaticImage() }

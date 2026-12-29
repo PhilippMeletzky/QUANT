@@ -241,7 +241,9 @@ app=dist/macos-expanded/QUANT.app
 - **Owned-window capture** is opt-in. Run it in a GUI session with an awake display. The suite captures a generated window belonging to the test process without sound. It checks live text changes, cancellation, saved frames and replay. A sleeping display can supply a still frame without updates, so the suite reports a skipped check and strict mode fails in that case. The system picker and user-selected sources need a separate interactive test.
 - **Hardware checks** include a clean install, permission allow, refusal and revocation, actual microphones, system audio, screen selection, external displays, a paired phone, service availability, translation packs, VoiceOver and older systems. Use disposable files for Trash, restore and move operations. Keep screenshots and private data out of test logs.
 
-The [GitHub Actions workflow](../.github/workflows/macos.yml) requests read access to repository contents, uses a pinned checkout action, selects Xcode 26.3 and Rust 1.101.0, and prepares separate macOS 15 jobs for arm64 and x86_64. The jobs build and package the core locally. They have no release or upload step. Check [runner image availability](https://github.com/actions/runner-images) before changing labels. A local rehearsal or a translated process does not substitute for either hosted job.
+The [GitHub Actions workflow](../.github/workflows/macos.yml) uses read-only repository access, a pinned checkout action, Xcode 26.3 and Rust 1.101.0. It builds the core app on macOS 26 (Apple silicon) and macOS 15 (Intel). Each job uploads its ZIP as a test artifact before the app tests run. Check the job results before using an artifact. These builds do not create a release.
+
+The workflow also tests the virtual microphone with a simulated host and inspects a staged network filter. Neither component is installed or activated. A manual run can include pinned FFmpeg checks on Apple silicon. Check [runner image availability](https://github.com/actions/runner-images) before changing labels. Record translated and native runs separately.
 
 ## Reproducing a local package
 
