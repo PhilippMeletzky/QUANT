@@ -1,9 +1,31 @@
 import AppKit
+import Carbon.HIToolbox
 import Combine
 import CoreGraphics
 
 @MainActor
 final class PointerClicker: NSObject, ObservableObject {
+    enum Action {
+        case mouse(ClickButton)
+        case keyboard(ClickKey)
+
+        var isKeyboard: Bool {
+            if case .keyboard = self { return true }
+            return false
+        }
+
+        func progress(_ count: Int, limit: Int?) -> String {
+            switch self {
+            case .keyboard:
+                return limit.map { String(localized: "Sent \(count) of \($0) key presses") }
+                    ?? String(localized: "Key presses sent · \(count)")
+            case .mouse:
+                return limit.map { String(localized: "Sent \(count) of \($0) clicks") }
+                    ?? String(localized: "Clicks sent · \(count)")
+            }
+        }
+    }
+
     @Published private(set) var busy = false
     @Published private(set) var status = "" {
         didSet { label?.stringValue = status }
@@ -13,6 +35,7 @@ final class PointerClicker: NSObject, ObservableObject {
         let point: CGPoint
         let window: Int
         let app: NSRunningApplication
+        let action: Action
     }
 
     private var target: Target?
@@ -22,17 +45,13 @@ final class PointerClicker: NSObject, ObservableObject {
     private var panel: NSPanel?
     private weak var label: NSTextField?
 
-    func start(rate: ClickRate, limit: Int?) {
+    func start(rate: ClickRate, limit: Int?, action: Action) {
         guard !busy else { return }
-        guard limit.map({ $0 > 0 }) ?? true else { status = String(localized: "Enter a positive click count."); return }
-        guard QInputAccess.pointer.granted else { status = String(localized: "Allow QUANT to control the pointer in System Settings."); return }
+        guard limit.map({ $0 > 0 }) ?? true else { status = String(localized: "Enter a positive repeat count."); return }
+        guard QInputAccess.pointer.granted else { status = String(localized: "Allow QUANT to send input in System Settings."); return }
         guard let screen = NSScreen.main else { status = String(localized: "No display available."); return }
         busy = true
         showPanel(on: screen)
-        let center = NSWorkspace.shared.notificationCenter
-        for name in QSession.interruptions {
-            center.addObserver(self, selector: #selector(interrupted(_:)), name: name, object: nil)
-        }
         heartbeat = .now
         monitor = Task { [weak self] in
             do {
@@ -51,14 +70,16 @@ final class PointerClicker: NSObject, ObservableObject {
                 let start = ContinuousClock.now
                 for second in 0..<3 {
                     try validate()
-                    status = String(localized: "Hover over another app · \(3 - second) s")
+                    status = action.isKeyboard
+                        ? String(localized: "Focus the target · \(3 - second) s")
+                        : String(localized: "Hover over another app · \(3 - second) s")
                     try await ContinuousClock().sleep(until: start + .seconds(second + 1))
                 }
                 try validate()
-                target = try capture()
+                target = try capture(action: action)
                 try await rate.run(limit: limit) { ordinal in
-                    try postClick()
-                    status = limit.map { String(localized: "Sent \(ordinal) of \($0) clicks") } ?? String(localized: "Clicks sent · \(ordinal)")
+                    try send()
+                    status = action.progress(ordinal, limit: limit)
                 }
                 try Task.checkCancellation()
                 finish(String(localized: "Completed · \(status)"))
@@ -72,15 +93,12 @@ final class PointerClicker: NSObject, ObservableObject {
         if busy { finish(String(localized: "Stopped.")) }
     }
 
-    @objc private func interrupted(_ note: Notification) { stop() }
-
     private func finish(_ message: String) {
         runner?.cancel()
         monitor?.cancel()
         runner = nil
         monitor = nil
         target = nil
-        NSWorkspace.shared.notificationCenter.removeObserver(self)
         panel?.orderOut(nil)
         panel = nil
         status = message
@@ -105,6 +123,18 @@ final class PointerClicker: NSObject, ObservableObject {
             guard !target.app.isTerminated, window(at: p) == target.window else {
                 throw QError("Stopped because the target window changed.")
             }
+            if target.action.isKeyboard {
+                let secure = IsSecureEventInputEnabled()
+                let frontmost = NSWorkspace.shared.frontmostApplication == target.app
+                guard ClickKey.canSend(secure: secure, flags: CGEventSource.flagsState(.combinedSessionState),
+                                       active: target.app.isActive, frontmost: frontmost) else {
+                    if secure { throw QError("Stopped because secure keyboard input is active.") }
+                    if !frontmost || !target.app.isActive {
+                        throw QError("Click inside the target app during the countdown and keep it in front.")
+                    }
+                    throw QError("Stopped because a modifier key is down.")
+                }
+            }
         }
     }
 
@@ -112,7 +142,7 @@ final class PointerClicker: NSObject, ObservableObject {
         NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)
     }
 
-    private func capture() throws -> Target {
+    private func capture(action: Action) throws -> Target {
         let point = NSEvent.mouseLocation
         let number = window(at: point)
         guard number > 0, let id = CGWindowID(exactly: number),
@@ -122,33 +152,36 @@ final class PointerClicker: NSObject, ObservableObject {
               let app = NSRunningApplication(processIdentifier: pid), ClickAppPolicy.allows(app) else {
             throw QError("Hover over a standard window in another app and try again.")
         }
-        return Target(point: point, window: number, app: app)
+        return Target(point: point, window: number, app: app, action: action)
     }
 
-    private func postClick() throws {
+    private func send() throws {
         try validate()
-        guard QInputAccess.pointer.granted else { throw QError("Pointer click access was lost.") }
+        guard QInputAccess.pointer.granted else { throw QError("Permission to send input was lost.") }
         guard NSEvent.pressedMouseButtons == 0 else { throw QError("Stopped because a mouse button is down.") }
-        let current = try capture()
-        guard let target, current.window == target.window, current.app == target.app,
-              let top = NSScreen.screens.first?.frame.maxY else {
+        guard let target else { throw CancellationError() }
+        let current = try capture(action: target.action)
+        guard current.window == target.window, current.app == target.app else {
             throw QError("Stopped because the target window changed.")
         }
-        // AppKit uses the bottom left of the primary display, Quartz the top left.
-        let location = CGPoint(x: current.point.x, y: top - current.point.y)
-        guard let down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown,
-                                 mouseCursorPosition: location, mouseButton: .left),
-              let up = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp,
-                               mouseCursorPosition: location, mouseButton: .left) else {
-            throw QError("Couldn’t create a pointer click.")
+        switch target.action {
+        case .mouse(let button):
+            // AppKit uses the bottom left of the primary display, Quartz the top left.
+            guard let top = NSScreen.screens.first?.frame.maxY else { throw QError("No display available.") }
+            let location = CGPoint(x: current.point.x, y: top - current.point.y)
+            guard let events = button.events(at: location) else { throw QError("Couldn’t create a pointer click.") }
+            try validate()
+            events.down.post(tap: .cghidEventTap)
+            events.up.post(tap: .cghidEventTap)
+        case .keyboard(let key):
+            guard let events = key.events() else { throw QError("Couldn’t create a key press.") }
+            // Avoid redirecting a key to another app if focus changes between
+            // validation and dispatch. Always release it on the same process.
+            let pid = target.app.processIdentifier
+            try validate()
+            events.down.postToPid(pid)
+            events.up.postToPid(pid)
         }
-        down.flags = []
-        up.flags = []
-        down.setIntegerValueField(.mouseEventClickState, value: 1)
-        up.setIntegerValueField(.mouseEventClickState, value: 1)
-        try validate()
-        down.post(tap: .cghidEventTap)
-        up.post(tap: .cghidEventTap)
     }
 
     private func showPanel(on screen: NSScreen) {

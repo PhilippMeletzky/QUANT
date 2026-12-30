@@ -85,7 +85,7 @@ enum QLimitedDownload {
         }
     }
 
-    private static let allowedRates = 12_500...1_250_000_000
+    private static let allowedRates = TrafficBudget.rates
 
     static func rate(_ text: String, unit: Unit) -> Int? {
         let number = text.trimmingCharacters(in: .whitespaces)

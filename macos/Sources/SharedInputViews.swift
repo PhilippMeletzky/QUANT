@@ -59,7 +59,7 @@ struct QAccessibilitySetup: View {
     var body: some View {
         GroupBox {
             VStack(alignment: .leading, spacing: 9) {
-                Label(access == .pointer ? String(localized: "Pointer events blocked by macOS") : String(localized: "App control needs permission"),
+                Label(access == .pointer ? String(localized: "Mouse and keyboard input blocked by macOS") : String(localized: "App control needs permission"),
                       systemImage: "lock.fill").font(.headline)
                 Text(instructions).fixedSize(horizontal: false, vertical: true)
                 HStack {

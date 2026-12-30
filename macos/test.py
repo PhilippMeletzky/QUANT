@@ -25,24 +25,26 @@ SUITES = {
     "ColorsTests": ("Colors", "ColorRendering"),
     "PictureTests": "Pictures", "OnlineTests": "Online", "ScreenTests": ("Screen", "VisionText"),
     "MediaTests": MEDIA, "VideoCoverTests": MEDIA,
-    "MicrophoneTests": ("Microphone", "MicAI", "MicCalibration", "MicController", "MicNarration", "CaptureStorage"),
+    "MicrophoneTests": ("Microphone", "MicVirtual", "MicInstaller", "MicAI", "MicCalibration", "MicController", "MicNarration", "CaptureStorage"),
     "MixerTests": "Mixer", "PhoneTests": ("Phone", "PhonePage"), "BridgeFixtures": BRIDGE,
     "CaptureTests": ("Capture", "CaptureStorage"),
     "FileToolsTests": ("FileTools", "FilingRules", "VisualComparison", "MediaProbe"),
     "SystemToolsTests": ("ClickPlan", "DisplayAdjustment", "NetworkQuality"),
-    "ClickerFlowTests": ("ClickPlan", "SharedInputAccess"), "ClickRateTests": "ClickRate",
+    "ClickerFlowTests": ("ClickPlan", "SharedInputAccess"), "ClickRateTests": ("ClickRate", "ClickKey"),
     "PaperTests": ("Paper", "PaperPDF", "VisionText"), "RecoveryTests": "Recovery",
-    "PrivacyTests": ("Privacy", "LimitedDownload"), "CatalogTests": "*",
+    "TrafficTests": "TrafficPolicy",
+    "LemurInstallerTests": ("LemurInstaller", "LemurFirstSource", "BridgeCameraRelay"),
+    "PrivacyTests": ("Privacy", "LimitedDownload", "TrafficPolicy"), "CatalogTests": "*",
 }
 
 DEFAULT_SUITES = tuple(SUITES)
 # No app, engine, staged tools or optional runtimes. Only the catalog fixture
 # reads bundle data, from a link to the checkout's ui directory.
 STANDALONE_SUITES = ("CatalogContractTests", "TextTests", "LibraryTests",
-                     "ClickerFlowTests", "ClickRateTests")
+                     "ClickerFlowTests", "ClickRateTests", "TrafficTests")
 # Includes real WebKit with generated frames, an ephemeral session and loopback only.
 for suite in ("PhoneAudioTimingTests", "CameraStreamTests", "BridgeVideoDecoderTests",
-              "CameraVideoTests", "CameraWebTests", "MirrorEncoderTests"):
+              "CameraVideoTests", "CameraWebTests", "CameraJPEGRelayTests", "MirrorEncoderTests"):
     SUITES[suite] = BRIDGE
 EXTENDED_SUITES = tuple(SUITES)
 # Requires a GUI login. The fixture captures its own generated window only.
@@ -106,7 +108,7 @@ def check_phone_files(name, resources):
     # are loaded from the app. Avoid reporting a pass on an earlier sender.
     if name not in ("BridgeFixtures", "CameraStreamTests", "CameraVideoTests", "CameraWebTests"):
         return
-    files = ("mobile.html", "bridge.cjs", "mac-camera.js")
+    files = ("mobile.html", "bridge.cjs", "mac-rtsp.cjs", "mac-camera.js")
     if name == "BridgeFixtures":
         files += ("mac-mirror.js",)
     for file in files:
@@ -247,7 +249,8 @@ def test_one(name, env, resources, temp, snapshots, ax_flag, layouts, thread_san
         if name == "BridgeFixtures":
             log += log_node
             if node.exists():
-                for script, resource in (("CameraSenderTests.cjs", "mac-camera.js"), ("SpeakerClientTests.cjs", "mobile.html")):
+                for script, resource in (("CameraSenderTests.cjs", "mac-camera.js"), ("SpeakerClientTests.cjs", "mobile.html"),
+                                         ("CameraRTSPTests.cjs", "mac-rtsp.cjs")):
                     log += run([node, temp / "Tests" / script, resources / "ui" / resource], env)
             else:
                 log += "SKIP check · Browser sender and speaker tests require Node.js.\n"

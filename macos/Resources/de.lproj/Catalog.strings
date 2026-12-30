@@ -172,9 +172,9 @@
 "Left" = "Links";
 "Length from start" = "Länge ab Anfang";
 "Letter case" = "Groß- und Kleinschreibung";
-"Limit a single file download" = "Einzelnen Download begrenzen";
+"Limit downloads by file, app or Mac" = "Downloads für Datei, App oder Mac begrenzen";
 "Limit in MB" = "Limit in MB";
-"Limit the speed of a direct download started here. Traffic in other apps is unaffected." = "Begrenzt einen hier gestarteten Direktdownload. Andere Apps bleiben unberührt.";
+"Direct downloads work without setup. App and Mac limits depend on your build and require approval." = "Direktdownloads funktionieren sofort. Ob du eine App oder den Mac begrenzen kannst, hängt von der Version ab und erfordert eine Freigabe.";
 "Limiter" = "Begrenzer";
 "Live OCR" = "Live-Texterkennung";
 "Live Translator" = "Live-Übersetzer";
@@ -218,7 +218,7 @@
 "Phone Microphone" = "Handymikrofon";
 "Phone as a microphone" = "Handy als Mikrofon";
 "Phone as a webcam" = "Handy als Webcam";
-"Phone camera for OBS" = "Handykamera für OBS";
+"Phone camera for OBS or LemurCam" = "Handykamera für OBS oder LemurCam";
 "Phone transfer" = "Handy-Transfer";
 "Photo filters" = "Fotofilter";
 "Photo palette" = "Fotopalette";
@@ -274,7 +274,7 @@
 "Send & receive via QR" = "Per QR senden & empfangen";
 "Separate tracks" = "Spuren trennen";
 "Separate voice and background" = "Stimme und Hintergrund trennen";
-"Set clicks per second or minute" = "Klicks pro Sekunde oder Minute";
+"Repeat clicks or key presses" = "Klicks oder Tastendrücke wiederholen";
 "Setting" = "Einstellung";
 "Shadows, colour & profiles" = "Schatten, Farben & Profile";
 "Share a temporary link on a trusted local network. No relay server is used." = "Teilt einen zeitlich begrenzten Link im vertrauenswürdigen LAN. Es wird kein Relay-Server verwendet.";

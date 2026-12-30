@@ -58,17 +58,17 @@ extension MacTool {
         "voice": "Effects run on this Mac. AI processing requires your own local w-okada server.",
         "uninstall": "Inspect apps and their associated files. Protected apps cannot be removed.",
         "restore": "Use Finder to put items back or copy files from a readable backup.",
-        "limiter": "Limit the speed of a direct download started here. Traffic in other apps is unaffected.",
+        "limiter": "Direct downloads work without setup. App and Mac limits depend on your build and require approval.",
         "antiscreenshare": "A visible cover hides this display locally as well. A window shared separately may remain visible."
     ]
 
     mutating func adapt() {
         switch id {
         case "mega": sub = "Convert files in batches"
-        case "clicker": sub = "Set clicks per second or minute"
+        case "clicker": sub = "Repeat clicks or key presses"
         case "voice": title = "Voice Changer"; sub = "Effects and optional local AI"
         case "wifimic": title = "Phone Microphone"; sub = "Play phone audio on your Mac"
-        case "wificam": sub = "Phone camera for OBS"
+        case "wificam": sub = "Phone camera for OBS or LemurCam"
         case "second": title = "Mirror Display"; sub = "Mirror a window or screen on your phone"
         case "speaker": sub = "Play Mac audio on your phone"
         case "touchpad": sub = "Control your Mac from your phone"
@@ -81,7 +81,7 @@ extension MacTool {
         case "display": title = "Display colour"; sub = "Preview and apply display colours"
         case "antiscreenshare": title = "Display Cover"; sub = "Shared windows may stay visible"
         case "mono": hint = "Mix combines the channels. Left and Right keep only the chosen channel."
-        case "limiter": title = "Download Limiter"; sub = "Limit a single file download"
+        case "limiter": title = "Download Limiter"; sub = "Limit downloads by file, app or Mac"
         case "paper": sub = "Export, merge, scan and shrink"
         case "netcheck": sub = "Download, upload and latency"
         case "capture": sub = "Screen, window and audio"
@@ -178,7 +178,7 @@ struct MacCatalog {
         "ocr":"texterkennung bildschirmtext", "translate":"übersetzer übersetzen übersetzung sprache",
         "cutout":"hintergrund entfernen freistellen", "phone":"handy dateien teilen", "disk":"speicherplatz festplatte",
         "screenshot":"bildschirmfoto aufnehmen", "microphone":"mikrofon",
-        "narration":"sprache aufnehmen sprachaufnahme stimmenaufnahme", "clicker":"autoklicker auto klicker maus klicken klicks wiederholen",
+        "narration":"sprache aufnehmen sprachaufnahme stimmenaufnahme", "clicker":"autoklicker auto klicker maus klicken klicks wiederholen taste tastatur tastendruck keyboard keypress",
         "sorter":"sortieren ordner", "duplicate":"doppelte dateien duplikate", "qr":"qr code erstellen",
         "limiter":"begrenzen", "watch":"stoppuhr", "countdown":"timer", "password":"passwort", "units":"größen umrechnen",
         "uninstall":"uninstaller deinstallieren", "antiscreenshare":"anti screen share privacy cover bildschirmschutz bildschirm schwärzen",
@@ -187,7 +187,7 @@ struct MacCatalog {
         "display":"display color bildschirmfarben farben monitor einstellen gamma wärme",
         "restore":"wiederherstellen papierkorb gelöscht retten gelöschte dateien zurücklegen", "netcheck":"geschwindigkeit internet speedtest",
         "voice":"stimme ändern effekte stimmverzerrer", "wifimic":"virtual microphone wlan handy handymikrofon telefon iphone android smartphone",
-        "wificam":"handykamera handy-kamera handy als webcam iphone android smartphone wlan-kamera",
+        "wificam":"handykamera handy-kamera handy als webcam iphone android smartphone wlan-kamera lemurcam obs rtsp",
         "second":"virtual display spiegeln monitor bildschirm", "fps":"bildrate bildfrequenz bilder pro sekunde",
         "clipboard":"universal clipboard zwischenablage", "compress":"komprimieren dateigröße",
         "resize":"größe bildgröße kleiner verkleinern",

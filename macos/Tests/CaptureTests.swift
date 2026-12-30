@@ -141,8 +141,8 @@ import ScreenCaptureKit
         defer { try? FileManager.default.removeItem(at: file) }
 
         let settings = CaptureSettings(audio: .both, history: 5)
-        let capture = try CaptureReplay(width: 320, height: 180, settings: settings, progress: { _ in },
-                                        failed: { fatalError($0) })
+        let capture = try CaptureReplay(width: 320, height: 180, settings: settings, automaticIdleFrames: false,
+                                        progress: { _ in }, failed: { fatalError($0) })
         let empty = try? await capture.snapshot()
         precondition(empty == nil)
         let start = CMTime(value: 2_500_000, timescale: 1)
@@ -225,20 +225,96 @@ import ScreenCaptureKit
 }
 
 extension QCaptureTests {
+    @MainActor static func backgroundContinuity() async throws {
+        let phases: [CapturePhase] = [.idle, .picking, .starting, .running, .stopping]
+        for replay in [false, true] {
+            for optedIn in [false, true] {
+                let policy = CaptureContinuity(replay: replay, optedIn: optedIn)
+                for phase in phases {
+                    let continues = replay && optedIn && phase == .running
+                    let canStop = phase != .idle && phase != .stopping
+                    guard policy.keepsRunning(in: phase) == continues,
+                          policy.canStop(in: phase) == canStop,
+                          policy.stopsWhenLeaving(in: phase) == (canStop && !continues) else {
+                        throw QError(verbatim: "Unexpected continuity for replay=\(replay), opt-in=\(optedIn), phase=\(phase)")
+                    }
+                    for buffered in [0, 1, 120] {
+                        for saving in [false, true] {
+                            guard policy.canSave(in: phase, buffered: buffered, saving: saving)
+                                    == (replay && phase == .running && buffered > 0 && !saving) else {
+                                throw QError("The replay menu allowed an unavailable save.")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // A synthetic stream continues through two leave events only with the
+        // current session's opt-in. An interruption freezes it in either case.
+        let center = NotificationCenter()
+        let lifetime = CaptureLifetime(notifications: center)
+        let dark = try image(30), bright = try image(190)
+        for optedIn in [false, true] {
+            let policy = CaptureContinuity(replay: true, optedIn: optedIn)
+            let stream = try CaptureReplay(width: 320, height: 180, settings: CaptureSettings(history: 5),
+                                           automaticIdleFrames: false, progress: { _ in }, failed: { fatalError($0) })
+            var interrupted = false
+            let token = lifetime.begin {
+                interrupted = true
+                stream.freeze()
+            }
+            stream.queue.sync { stream.receive(dark, at: .zero) }
+            _ = try await stream.snapshot()
+            for tick in 1...2 {
+                if policy.keepsRunning(in: .running) {
+                    stream.queue.sync { stream.receive(bright, at: CMTime(value: Int64(tick), timescale: 1)) }
+                } else {
+                    stream.freeze()
+                }
+            }
+            let clip = try await stream.snapshot()
+            let expected = optedIn ? CMTime(value: 2, timescale: 1) : .zero
+            guard clip.video.last?.presentationTimeStamp == expected else {
+                let times = clip.video.map { $0.presentationTimeStamp.seconds }
+                throw QError(verbatim: "Background replay (opt-in=\(optedIn)) expected last frame at \(expected.seconds)s, got \(times)")
+            }
+            center.post(name: NSWorkspace.willSleepNotification, object: nil)
+            guard interrupted else { throw QError(verbatim: "Sleep did not interrupt background replay.") }
+            do {
+                try lifetime.check(token)
+                throw QError("An interrupted background replay remained valid.")
+            } catch is CancellationError {}
+            stream.queue.sync { stream.receive(dark, at: CMTime(value: 3, timescale: 1)) }
+            let frozen = try await stream.snapshot()
+            guard frozen.end == clip.end else {
+                throw QError(verbatim: "Replay advanced after sleep from \(clip.end.seconds)s to \(frozen.end.seconds)s.")
+            }
+            await stream.close()
+            let afterStop = try? await stream.snapshot()
+            guard afterStop == nil else { throw QError(verbatim: "Replay still available after close.") }
+        }
+        print("Background replay passed. Opt-in is limited to running replay; interruptions freeze and invalidate it.")
+    }
+
     @MainActor static func lifecycle() async throws {
         let center = NotificationCenter()
         let lifetime = CaptureLifetime(notifications: center)
         var interrupts = 0
         let events = [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
                       NSWorkspace.sessionDidResignActiveNotification]
+        let resumes = [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification,
+                       NSWorkspace.sessionDidBecomeActiveNotification]
         for event in events {
             let token = lifetime.begin { interrupts += 1 }
             try lifetime.check(token)
             center.post(name: event, object: nil)
             center.post(name: event, object: nil)
+            // Waking or becoming active never creates a new capture session.
+            for resume in resumes { center.post(name: resume, object: nil) }
             do {
                 try lifetime.check(token)
-                throw QError("An interrupted capture token remained valid.")
+                throw QError("An interrupted capture token remained valid after wake.")
             } catch is CancellationError {}
         }
         precondition(interrupts == events.count)
@@ -425,7 +501,7 @@ extension QCaptureTests {
         let a = try image(30), b = try image(100), c = try image(190)
         for fps in [30, 60] {
             let capture = try CaptureReplay(width: 320, height: 180, settings: CaptureSettings(fps: fps, audio: .none),
-                                            progress: { _ in }, failed: { fatalError($0) })
+                                            automaticIdleFrames: false, progress: { _ in }, failed: { fatalError($0) })
             let before = CMTime(value: 745, timescale: 1000)
             let next = before + CMTime(value: 1, timescale: CMTimeScale(fps))
             capture.queue.sync {
@@ -831,7 +907,7 @@ extension QCaptureTests {
         let first = scratch.appendingPathComponent("Replay A.mp4")
         let second = scratch.appendingPathComponent("Replay B.mp4")
         let settings = CaptureSettings(audio: .both, history: 5)
-        let capture = try CaptureReplay(width: 320, height: 180, settings: settings,
+        let capture = try CaptureReplay(width: 320, height: 180, settings: settings, automaticIdleFrames: false,
                                         progress: { _ in }, failed: { fatalError($0) })
         func feed(_ source: CaptureReplay, frames: Range<Int>, mono: Bool = false) throws {
             for i in frames {
@@ -882,7 +958,7 @@ extension QCaptureTests {
         // Recreate the encoder after a stop and deliberately send unwanted sources.
         for mode in [CaptureAudio.none, .microphone] {
             let next = try CaptureReplay(width: 320, height: 180, settings: CaptureSettings(audio: mode, history: 5),
-                                         progress: { _ in }, failed: { fatalError($0) })
+                                         automaticIdleFrames: false, progress: { _ in }, failed: { fatalError($0) })
             let blank = try? await next.snapshot()
             precondition(blank == nil)
             try feed(next, frames: 0..<45, mono: true)
@@ -909,12 +985,26 @@ extension QCaptureTests {
         let fm = FileManager.default
         try fm.createDirectory(at: scratch, withIntermediateDirectories: false)
         defer { try? fm.removeItem(at: scratch) }
+        // Optimized precondition failures can exit without any error text on CI.
+        func stage(_ name: String) {
+            print("CaptureTests: \(name)")
+            fflush(nil)
+        }
+        stage("background continuity")
+        try await backgroundContinuity()
+        stage("lifecycle")
         try await lifecycle()
+        stage("settings and permissions")
         try await settingsAndPermissions()
+        stage("staging")
         try await stagingSafety(scratch)
+        stage("repeated saves")
         try await repeatedSaves(scratch)
+        stage("keyframes during motion")
         try await keyframeDuringMotion()
+        stage("audio boundaries and live idle timer")
         try await edgeTiming(scratch)
+        stage("privacy")
         try await privacy(scratch)
         let leftovers = try fm.contentsOfDirectory(atPath: scratch.path)
         precondition(leftovers.isEmpty, "Unfinished files left in capture directory: \(leftovers)")

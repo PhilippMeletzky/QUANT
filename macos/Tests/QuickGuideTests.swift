@@ -18,6 +18,10 @@ enum QuickGuideTests {
         precondition(GuidePermission.screen.toolID == "speaker")
         precondition(GuidePermission.microphone.toolID == "microphone")
         precondition(GuidePermission.pointer.toolID == "touchpad")
+        // Optional setup links navigate to tools and never request access.
+        precondition(GuideSetup.allCases.map(\.toolID) == ["voice", "wificam"])
+        precondition(BridgeMode(rawValue: GuideSetup.camera.toolID) == .camera)
+        precondition(MacPanel.forID(GuideSetup.voice.toolID) == .mic)
         for permission in GuidePermission.allCases {
             precondition(permission.settingsURL?.scheme == "x-apple.systempreferences")
         }

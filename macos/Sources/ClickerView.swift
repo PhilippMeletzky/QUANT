@@ -6,6 +6,10 @@ struct AutoClickerView: View {
     @StateObject private var clicker = PointerClicker()
     @State private var speed = "5"
     @State private var unit: ClickRate.Unit = .second
+    @State private var keyboard = false
+    @State private var button: ClickButton = .left
+    @State private var key: ClickKey?
+    @State private var choosing = false
     @State private var limited = false
     @State private var count = "100"
     @State private var granted = QInputAccess.pointer.granted
@@ -23,13 +27,17 @@ struct AutoClickerView: View {
 
     private var limit: Int? { limited ? positiveInteger(count) : nil }
 
+    private var action: PointerClicker.Action? {
+        keyboard ? key.map(PointerClicker.Action.keyboard) : .mouse(button)
+    }
+
     private var validation: String? {
         if rate == nil {
             return unit == .second
-                ? String(localized: "Enter a whole number from 1 to 30 clicks per second.")
-                : String(localized: "Enter a whole number from 1 to 1,800 clicks per minute.")
+                ? String(localized: "Enter a whole number from 1 to 30 per second.")
+                : String(localized: "Enter a whole number from 1 to 1,800 per minute.")
         }
-        if limited && limit == nil { return String(localized: "Enter a positive whole number of clicks.") }
+        if limited && limit == nil { return String(localized: "Enter a positive repeat count.") }
         return nil
     }
 
@@ -41,9 +49,14 @@ struct AutoClickerView: View {
                 ButtonSequenceView()
             } else {
                 settings
-                Text("Press Start, then hover over a spot in another app’s window within 3 seconds. Keep the pointer still to repeat left clicks.")
-                    .fixedSize(horizontal: false, vertical: true)
-                Label("Hold Control or move the pointer to stop clicking.", systemImage: "stop.circle")
+                if keyboard {
+                    Text("Choose one key or use Special keys. Press Start, then click inside the target app within 3 seconds. Keep the pointer still and the app in front.")
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("Press Start, then hover over a spot in another app’s window within 3 seconds. Keep the pointer still to repeat the selected click.")
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Label("Hold Control or move the pointer to stop.", systemImage: "stop.circle")
                     .font(.callout.weight(.medium))
                     .fixedSize(horizontal: false, vertical: true)
                 if !granted {
@@ -60,16 +73,31 @@ struct AutoClickerView: View {
             granted = QInputAccess.pointer.granted
             if !granted && clicker.busy { clicker.stop() }
         }
+        .onReceive(QSession.interruptionsPublisher) { _ in clicker.stop() }
         .onDisappear { clicker.stop() }
     }
 
     private var settings: some View {
         GroupBox {
             VStack(alignment: .leading, spacing: 12) {
+                Picker("Repeat", selection: $keyboard) {
+                    Text("Mouse").tag(false)
+                    Text("Keyboard").tag(true)
+                }
+                .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 240)
+                if keyboard {
+                    ClickKeyPicker(key: $key, choosing: $choosing)
+                } else {
+                    Picker("Mouse button", selection: $button) {
+                        ForEach(ClickButton.allCases, id: \.self) { button in
+                            Text(button.title).tag(button)
+                        }
+                    }
+                }
                 HStack {
-                    Text("Clicks").fontWeight(.medium)
+                    Text(keyboard ? String(localized: "Key presses") : String(localized: "Clicks")).fontWeight(.medium)
                     TextField("5", text: $speed)
-                        .accessibilityLabel("Click rate")
+                        .accessibilityLabel("Repeat rate")
                         .frame(width: 72)
                     Picker("Time unit", selection: $unit) {
                         Text("Per second").tag(ClickRate.Unit.second)
@@ -80,9 +108,14 @@ struct AutoClickerView: View {
                 HStack {
                     Toggle("Stop after", isOn: $limited).toggleStyle(.checkbox)
                     TextField("100", text: $count)
-                        .accessibilityLabel("Click limit")
+                        .accessibilityLabel("Repeat limit")
                         .frame(width: 88).disabled(!limited)
-                    Text(QLanguage.label(limit == 1 ? "click" : "clicks")).foregroundStyle(MacInk.hint)
+                    if keyboard {
+                        Text(limit == 1 ? String(localized: "key press") : String(localized: "key presses"))
+                            .foregroundStyle(MacInk.hint)
+                    } else {
+                        Text(QLanguage.label(limit == 1 ? "click" : "clicks")).foregroundStyle(MacInk.hint)
+                    }
                 }
                 if let validation {
                     Label(validation, systemImage: "exclamationmark.triangle")
@@ -104,10 +137,10 @@ struct AutoClickerView: View {
             } else {
                 Button("Start", systemImage: "play.fill") {
                     granted = QInputAccess.pointer.granted
-                    guard granted, !clicker.busy, validation == nil, let rate else { return }
-                    clicker.start(rate: rate, limit: limit)
+                    guard granted, !clicker.busy, !choosing, validation == nil, let rate, let action else { return }
+                    clicker.start(rate: rate, limit: limit, action: action)
                 }
-                .buttonStyle(.borderedProminent).disabled(!granted || validation != nil)
+                .buttonStyle(.borderedProminent).disabled(!granted || choosing || action == nil || validation != nil)
             }
             if !clicker.status.isEmpty {
                 Text(clicker.status).monospacedDigit().fixedSize(horizontal: false, vertical: true)

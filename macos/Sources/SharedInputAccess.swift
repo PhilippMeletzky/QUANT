@@ -71,9 +71,9 @@ enum QPointerHint: Equatable {
         case .unavailable:
             String(localized: "macOS reports no input access for this copy of QUANT. A previous build can have the same name.")
         case .someApps:
-            String(localized: "macOS reports app-specific access. Moving the pointer across apps requires permission to send system-wide events.")
+            String(localized: "macOS reports app-specific access. Sending clicks and key presses across apps requires system-wide permission.")
         case .trusted:
-            String(localized: "macOS reports Accessibility access but still blocks pointer events. Quit and reopen this copy of QUANT, then check again.")
+            String(localized: "macOS reports Accessibility access but still blocks input. Quit and reopen this copy of QUANT, then check again.")
         }
     }
 }

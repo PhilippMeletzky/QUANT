@@ -9,6 +9,7 @@ struct QuickGuide: View {
     @AppStorage("setupLastRequest") private var lastRequest = ""
     @State private var settingsFailed = false
     @State private var extraInfo = false
+    @State private var deviceSetup = false
     @State private var retry = 0
 
     var body: some View {
@@ -35,6 +36,14 @@ struct QuickGuide: View {
                     }
                     .background(Color.primary.opacity(0.042), in: RoundedRectangle(cornerRadius: 16))
                     .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.primary.opacity(0.09)))
+                    DisclosureGroup("Optional device setup", isExpanded: $deviceSetup) {
+                        VStack(alignment: .leading, spacing: 12) {
+                            ForEach(GuideSetup.allCases, id: \.self) { setup in
+                                setupRow(setup)
+                            }
+                        }
+                        .padding(.top, 8).frame(maxWidth: .infinity, alignment: .leading)
+                    }.font(.callout)
                     DisclosureGroup("Other permissions", isExpanded: $extraInfo) {
                         VStack(alignment: .leading, spacing: 10) {
                             Label("Recording and Mirror Display use the macOS picker for the window or display you select.", systemImage: "macwindow")
@@ -92,6 +101,22 @@ struct QuickGuide: View {
                 access.refresh(target)
             }
         }
+    }
+
+    private func setupRow(_ setup: GuideSetup) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(setup.detail).foregroundStyle(MacInk.hint).fixedSize(horizontal: false, vertical: true)
+            if let tool = try? MacCatalog.bundled.get().tool(setup.toolID) {
+                Button {
+                    lastRequest = ""
+                    model.leaveGuide(for: .tool(tool))
+                } label: {
+                    Text("Open \(tool.title)")
+                }
+                .buttonStyle(.link)
+            }
+        }
+        .accessibilityElement(children: .contain)
     }
 
     private func row(_ permission: GuidePermission) -> some View {

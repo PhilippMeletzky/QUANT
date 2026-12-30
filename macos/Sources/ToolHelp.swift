@@ -26,7 +26,7 @@ extension MacTool {
         case "capture":
             "For a short demo, choose a window and turn the pointer on. Make a few seconds of test video, stop and check the sound before recording a longer take."
         case "clipping":
-            "Start the replay buffer before the event. Save a clip after it happens. Only the time already in the buffer is available."
+            "Start buffering before the event. To keep the last few seconds available while using other tools, turn on background clipping before you start. Use Clips in the menu bar to save or stop."
         case "screenshot":
             "For one window, turn off Save PNG and Copy to clipboard, then choose Select area or window. Check the preview for private details before saving or copying it."
         case "ocr":
@@ -34,7 +34,7 @@ extension MacTool {
         case "translate":
             "Choose a source and target language, then select a short line on screen. macOS may ask to download a language. Use a still area to avoid repeated changes."
         case "wificam":
-            "Pair your phone and allow its camera. Point it at the moving dot during the 10s motion test. Choose Copy OBS URL on the Mac. Paste it into an OBS Browser source and start Virtual Camera in OBS."
+            "Choose OBS for a Browser source or LemurCam for calls. Add QUANT to LemurCam once, then select LemurCam in your video app. Pair your phone and tap Start."
         case "touchpad":
             "Keep typing off while you test the pointer. Pair the phone, check that the codes match, then allow control. If movement is blocked, check the permissions for this copy of QUANT."
         case "speaker":
@@ -52,7 +52,7 @@ extension MacTool {
         case "mixer":
             "Start audio in one app and find it here. Mix that app at a lower volume first. Stop mixing to return it to its original output."
         case "voice":
-            "Choose a short voice recording. Preview an effect and compare it with the original before exporting. The optional AI mode sends audio to your local server."
+            "For live effects, select a microphone, choose a virtual cable and click Start sending. Select the same cable as input in the other app. For a file, preview the effect before exporting. AI processing uses your local server."
         case "narration":
             "Choose Measure gain and speak at your usual distance for five seconds. Include a short pause. Review the suggestion, then choose Apply gain and make a short test recording."
         case "microphone":
@@ -70,13 +70,17 @@ extension MacTool {
         case "uninstall":
             "Inspect an app and reveal related files in Finder first. Other apps may still need them. Moving the app to the Trash is a separate step."
         case "clicker":
-            "Try one click per second on a counter with Stop after set to 3. In Advanced button sequences, review every button before starting. Hold Control or use Stop to end either mode."
+            "Try Keyboard in a blank document. Choose E, set one press per second and Stop after to 3. Press Start and click in the document during the countdown. Hold Control to stop early."
         case "antiscreenshare":
             "Try the cover before your meeting and verify the result from a second device. A separately shared window can still be visible."
         case "netcheck":
             "Pause large downloads, then run one test near the router and another at your desk. This measures the Mac’s internet connection. A phone streaming locally to QUANT uses a different path."
         case "limiter":
-            "Use a direct HTTPS link to a file you trust. Set a limit for this transfer. Other apps and browser downloads keep their own speeds."
+            #if QUANT_EXPERIMENTAL_LIMITER
+            "One file needs no approval. For one app or this Mac, choose Allow for this session to start more limits without another prompt. Leaving the tool stops the limit. End approval closes the helper."
+            #else
+            "For a single file, paste a direct HTTPS link. With the optional network filter, choose an app or this Mac, start the limit and begin a new transfer."
+            #endif
         case "jpeg":
             "On a large picture, use Compare detail on small colored text before saving. For a screenshot with sharp edges, choose PNG in Convert image. JPEG can soften colored edges even at a high quality setting."
         case "cutout":

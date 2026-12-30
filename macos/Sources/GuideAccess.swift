@@ -3,6 +3,28 @@ import AVFoundation
 import CoreGraphics
 import SwiftUI
 
+/// Optional setup lives in each tool. Opening a tool never installs a driver,
+/// enables an extension, pairs a phone, or starts a limit.
+enum GuideSetup: String, CaseIterable {
+    case voice, camera
+
+    var toolID: String {
+        switch self {
+        case .voice: "voice"
+        case .camera: "wificam"
+        }
+    }
+
+    var detail: LocalizedStringKey {
+        switch self {
+        case .voice:
+            "Voice Changer can send effects to a 48 kHz virtual microphone. The optional QUANT driver requires administrator approval and a restart."
+        case .camera:
+            "Virtual Camera can set up LemurCam. Allow its camera extension if needed, then pair and approve your phone separately."
+        }
+    }
+}
+
 /// Permission requests are separate from recording, pairing and sending input.
 enum GuidePermission: String, CaseIterable {
     case screen, pointer, microphone
@@ -18,7 +40,7 @@ enum GuidePermission: String, CaseIterable {
     var title: LocalizedStringKey {
         switch self {
         case .screen: "Screen & System Audio Recording"
-        case .pointer: "Pointer control"
+        case .pointer: "Mouse and keyboard control"
         case .microphone: "Microphone"
         }
     }
@@ -26,8 +48,8 @@ enum GuidePermission: String, CaseIterable {
     var reason: LocalizedStringKey {
         switch self {
         case .screen: "Wi-Fi Speaker needs the combined permission to send Mac audio. Live OCR uses it to read a screen area."
-        case .pointer: "Remote Touchpad and Auto clicker can move the pointer and click across apps."
-        case .microphone: "Record Voice and Voice Changer use your microphone. You can also add it to a screen recording."
+        case .pointer: "Remote Touchpad and Auto clicker can send clicks and key presses to other apps."
+        case .microphone: "Record your voice, include it in a screen recording or send effects to a virtual microphone. Sharing starts only when you choose Start sending."
         }
     }
 

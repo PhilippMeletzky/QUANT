@@ -69,8 +69,9 @@ private final class CaptureCallbacks: NSObject, SCStreamDelegate, SCRecordingOut
 
 struct CapturePanel: View {
     let id: String
-    @StateObject private var capture = CaptureController()
+    @ObservedObject private var capture = CaptureController.shared
     @State private var options = CaptureSettings()
+    @State private var keepBuffering = false
     @AppStorage("capture.saveShortcut.v1") private var saveKey = CaptureSaveKey.s
 
     private var replay: Bool { id == "clipping" }
@@ -85,6 +86,38 @@ struct CapturePanel: View {
     }
 
     var body: some View {
+        Group {
+            if capture.phase != .idle && capture.replay != replay {
+                GroupBox {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(capture.replay ? "Clipping is active." : "Recording is active.")
+                            .font(.headline)
+                        Text("Stop the active capture before starting another.")
+                            .foregroundStyle(MacInk.hint)
+                        Button("Stop") { capture.stop() }
+                            .disabled(capture.phase == .stopping)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(8)
+                }
+            } else {
+                controls
+            }
+        }
+        .onAppear {
+            if capture.phase != .idle && capture.replay == replay {
+                options = capture.settings
+                keepBuffering = capture.continuity.optedIn
+            }
+        }
+        .onChange(of: id) { old, _ in
+            capture.leavePanel(replay: old == "clipping")
+        }
+        .onDisappear {
+            capture.leavePanel(replay: replay)
+        }
+    }
+
+    private var controls: some View {
         VStack(alignment: .leading, spacing: 16) {
             GroupBox {
                 VStack(alignment: .leading, spacing: 14) {
@@ -168,6 +201,15 @@ struct CapturePanel: View {
                         }
                     }
                     .labelsHidden()
+                    if replay {
+                        Toggle("Keep clipping in the background", isOn: $keepBuffering)
+                        if capture.phase == .idle {
+                            Text(keepBuffering
+                                 ? "Buffering continues when you leave this tool or close the window. Use the menu bar to save or stop."
+                                 : "Leaving this tool stops capture and clears unsaved history.")
+                                .font(.callout).foregroundStyle(MacInk.hint)
+                        }
+                    }
                 }
                 .padding(8)
             }
@@ -209,12 +251,14 @@ struct CapturePanel: View {
                             }
                         }
                         Text(replay
-                             ? "Leaving this tool stops capture and clears unsaved history."
+                             ? (capture.keepsBuffering
+                                ? "Buffering continues when you leave this tool or close the window. Use the menu bar to save or stop."
+                                : "Leaving this tool stops capture and clears unsaved history.")
                              : "Leaving this tool stops and saves the recording.")
                             .foregroundStyle(MacInk.hint)
                     } else if capture.phase == .idle {
                         Text(replay
-                             ? "Choose a source in the macOS picker. Save a clip at any time. Buffering continues until you stop."
+                             ? "Choose a source in the macOS picker. Save a clip when the moment has passed."
                              : "Choose a source in the macOS picker. Recording begins after you select it and grant any requested access.")
                             .foregroundStyle(MacInk.hint)
                     }
@@ -240,7 +284,7 @@ struct CapturePanel: View {
                 }
                 .padding(8)
             }
-            if let message = capture.message {
+            if capture.replay == replay, let message = capture.message {
                 Label {
                     Text(message).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 } icon: {
@@ -248,16 +292,7 @@ struct CapturePanel: View {
                 }
             }
             if !replay, capture.phase == .idle { CaptureRecovery(kind: .screen) }
-            if let url = capture.saved { ResultFile(url: url) }
-        }
-        .onChange(of: id) { _, _ in
-            capture.stop()
-        }
-        .onDisappear {
-            capture.stop()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
-            capture.stop()
+            if capture.replay == replay, let url = capture.saved { ResultFile(url: url) }
         }
     }
 
@@ -267,7 +302,7 @@ struct CapturePanel: View {
             Button {
                 var selection = options
                 selection.saveKey = saveKey
-                capture.select(selection, replay: replay)
+                capture.select(selection, replay: replay, keepBuffering: replay && keepBuffering)
             } label: {
                 Label(replay ? "Start buffering" : "Start recording",
                       systemImage: replay ? "clock.arrow.circlepath" : "record.circle")
@@ -279,7 +314,7 @@ struct CapturePanel: View {
             if replay {
                 Button("Stop") { capture.stop() }
                 Button(capture.saving ? "Saving…" : "Save clip") { capture.saveClip() }
-                    .buttonStyle(.borderedProminent).disabled(capture.saving || capture.buffered == 0)
+                    .buttonStyle(.borderedProminent).disabled(!capture.canSaveClip)
             } else {
                 Button("Stop and save") { capture.stop() }.buttonStyle(.borderedProminent)
             }
@@ -290,28 +325,28 @@ struct CapturePanel: View {
 }
 
 @MainActor
-private final class CaptureController: NSObject, ObservableObject {
-    enum Phase: String {
-        case idle = "Ready"
-        case picking = "Choose a source in macOS"
-        case starting = "Starting capture…"
-        case running = "Capturing"
-        case stopping = "Finishing capture…"
-    }
+final class CaptureController: NSObject, ObservableObject, NSMenuDelegate {
+    static let shared = CaptureController()
+    private override init() { super.init() }
 
-    @Published private(set) var phase: Phase = .idle
+    @Published private(set) var phase: CapturePhase = .idle
     @Published private(set) var started = Date()
     @Published private(set) var buffered = 0
     @Published private(set) var saving = false
     @Published private(set) var message: String?
     @Published private(set) var saved: URL?
+    @Published private(set) var settings = CaptureSettings()
+    @Published private(set) var continuity = CaptureContinuity()
+    var replay: Bool { continuity.replay }
+    var keepsBuffering: Bool { continuity.keepsRunning(in: phase) }
+    var canSaveClip: Bool { continuity.canSave(in: phase, buffered: buffered, saving: saving) }
     var shortcutAvailable: Bool { shortcut != nil }
     var requestedShortcut: String? { settings.saveKey.chord }
+    var openWindow: ((Bool) -> Void)?
 
-    private var settings = CaptureSettings()
-    private var replay = false
     private var generation = UUID()
     private var startup: Task<Void, Never>?
+    private var saveTask: Task<Void, Never>?
     private var limit: Task<Void, Never>?
     private var shortcut: CaptureShortcut?
     private var indicator: NSStatusItem?
@@ -324,9 +359,9 @@ private final class CaptureController: NSObject, ObservableObject {
     private var buffer: CaptureReplay?
     private var stoppedExternally = false
 
-    // The picker and global key are app-wide. Retain the active operation
-    // through panel changes and defer a normal quit until the file is closed.
-    private static var active: CaptureController?
+    // The picker, stream and global key have a single app-wide owner.
+    private weak var hostWindow: NSWindow?
+    private var closedForBackground = false
     private var sourcePicker: QSourcePicker?
     private var pendingQuit: CheckedContinuation<Void, Never>?
 
@@ -340,52 +375,117 @@ private final class CaptureController: NSObject, ObservableObject {
 
     // The delegate starts this once, in parallel with file and audio cleanup.
     static func prepareForQuit() async {
-        guard let active else { return }
+        let active = shared
+        guard active.phase != .idle || active.saving else { return }
         await withCheckedContinuation { continuation in
             active.pendingQuit = continuation
             active.stop()
+            active.releaseIfFinished()
         }
     }
 
     private func releaseIfFinished() {
-        guard phase == .idle, !saving, Self.active === self else { return }
-        Self.active = nil
-        pendingQuit?.resume()
-        pendingQuit = nil
+        guard phase == .idle, !saving else { return }
+        if let pendingQuit {
+            self.pendingQuit = nil
+            pendingQuit.resume()
+        } else if closedForBackground {
+            closedForBackground = false
+            if hostWindow?.isVisible != true { NSApp.terminate(nil) }
+        }
     }
 
-    // Keep a visible Stop control outside the panel from the moment the stream
-    // starts until shutdown finishes, including while its window is closing.
-    private func markCapture() {
+    // Keep the menu available until the stream and its outputs have stopped.
+    private func markCapture() throws {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        guard let button = item.button else {
+            NSStatusBar.system.removeStatusItem(item)
+            throw QError("Could not show the capture control in the menu bar.")
+        }
         indicator = item
-        let label = replay ? String(localized: "Stop QUANT replay buffering") : String(localized: "Stop and save the QUANT recording")
-        item.button?.image = NSImage(systemSymbolName: replay ? "clock.arrow.circlepath" : "record.circle.fill",
-                                     accessibilityDescription: label)
-        item.button?.imagePosition = .imageLeading
-        item.button?.title = replay ? " Clips" : " REC"
-        item.button?.toolTip = label
-        item.button?.setAccessibilityLabel(label)
-        item.button?.target = self
-        item.button?.action = #selector(stopFromMenu)
+        let label = replay ? String(localized: "QUANT replay buffering") : String(localized: "QUANT recording")
+        button.image = NSImage(systemSymbolName: replay ? "clock.arrow.circlepath" : "record.circle.fill",
+                               accessibilityDescription: label)
+        button.imagePosition = .imageLeading
+        button.title = replay ? " " + String(localized: "Clips") : " REC"
+        button.toolTip = label
+        button.setAccessibilityLabel(label)
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        menu.delegate = self
+        item.menu = menu
+        rebuildMenu(menu)
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) { rebuildMenu(menu) }
+
+    private func rebuildMenu(_ menu: NSMenu) {
+        menu.removeAllItems()
+        func add(_ title: String, _ action: Selector, enabled: Bool = true) {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.isEnabled = enabled
+            menu.addItem(item)
+        }
+        if replay {
+            add(String(localized: "Save clip"), #selector(saveFromMenu),
+                enabled: canSaveClip)
+        }
+        add(replay ? String(localized: "Stop") : String(localized: "Stop and save"),
+            #selector(stopFromMenu), enabled: continuity.canStop(in: phase))
+        menu.addItem(.separator())
+        add(String(localized: "Open QUANT"), #selector(openFromMenu))
+        if saved != nil {
+            add(String(localized: "Reveal saved file in Finder"), #selector(revealFromMenu))
+        }
+        if let message {
+            let item = NSMenuItem(title: message, action: nil, keyEquivalent: "")
+            item.isEnabled = false
+            menu.addItem(item)
+        }
     }
 
     @objc private func stopFromMenu() { stop() }
-    @objc private func hostWillClose(_ notification: Notification) { stop() }
+    @objc private func saveFromMenu() { saveClip() }
+    @objc private func openFromMenu() {
+        closedForBackground = false
+        NSApp.activate()
+        if let hostWindow, hostWindow.isMiniaturized { hostWindow.deminiaturize(nil) }
+        openWindow?(replay)
+    }
+    @objc private func revealFromMenu() {
+        if let saved { NSWorkspace.shared.activateFileViewerSelecting([saved]) }
+    }
 
-    func select(_ settings: CaptureSettings, replay: Bool) {
+    func windowOpened(_ window: NSWindow) {
+        closedForBackground = false
+        hostWindow = window
+    }
+
+    @objc private func hostWillClose(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, window === hostWindow else { return }
+        if keepsBuffering {
+            closedForBackground = true
+            NotificationCenter.default.post(name: QSession.windowClosed, object: nil)
+        } else if continuity.stopsWhenLeaving(in: phase) {
+            stop()
+        }
+    }
+
+    func leavePanel(replay: Bool) {
+        guard self.replay == replay, continuity.stopsWhenLeaving(in: phase) else { return }
+        stop()
+    }
+
+    func select(_ settings: CaptureSettings, replay: Bool, keepBuffering: Bool) {
         guard phase == .idle, !saving else { return }
-        guard Self.active == nil else {
-            message = String(localized: "Another screen capture is still active or saving. Try again when it finishes.")
-            return
+        if hostWindow == nil, let window = NSApp.mainWindow ?? NSApp.keyWindow, !(window is NSPanel) {
+            windowOpened(window)
         }
-        Self.active = self
-        if let host = NSApp.mainWindow ?? NSApp.keyWindow {
-            NotificationCenter.default.addObserver(self, selector: #selector(hostWillClose(_:)),
-                                                   name: NSWindow.willCloseNotification, object: host)
-        }
+        NotificationCenter.default.addObserver(self, selector: #selector(hostWillClose(_:)),
+                                               name: NSWindow.willCloseNotification, object: nil)
         self.settings = settings
-        self.replay = replay
+        continuity = CaptureContinuity(replay: replay, optedIn: keepBuffering)
         generation = lifetime.begin { [weak self] in self?.stopForInactiveSession() }
         message = nil
         saved = nil
@@ -475,7 +575,7 @@ private final class CaptureController: NSObject, ObservableObject {
                 try stream.addRecordingOutput(output)
             }
             try lifetime.check(token)
-            markCapture()
+            try markCapture()
             startRequested = true
             try await stream.startCapture()
             // A start request can complete after the session became inactive.
@@ -503,12 +603,13 @@ private final class CaptureController: NSObject, ObservableObject {
     }
 
     func saveClip() {
-        guard phase == .running, let buffer, !saving, buffered > 0 else { return }
+        guard canSaveClip, let buffer else { return }
         saving = true
         message = nil
-        Task {
+        saveTask = Task {
             defer {
                 saving = false
+                saveTask = nil
                 releaseIfFinished()
             }
             do {
@@ -531,7 +632,7 @@ private final class CaptureController: NSObject, ObservableObject {
     }
 
     func stop() {
-        guard phase != .idle, phase != .stopping else { return }
+        guard continuity.canStop(in: phase) else { return }
         let starting = phase == .starting
         lifetime.end()
         movie?.markStopped()
@@ -542,7 +643,6 @@ private final class CaptureController: NSObject, ObservableObject {
         startup?.cancel()
         NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification, object: nil)
         indicator?.button?.title = " " + String(localized: "Stopping…")
-        indicator?.button?.isEnabled = false
         buffer?.freeze()
         sourcePicker?.close()
         sourcePicker = nil
@@ -576,6 +676,8 @@ private final class CaptureController: NSObject, ObservableObject {
             startRequested = false
             streamRunning = false
             stoppedExternally = false
+            // A save requested just before Stop still needs the frozen history.
+            await saveTask?.value
             await buffer?.close()
             buffer = nil
             if let movie, wasRecording {

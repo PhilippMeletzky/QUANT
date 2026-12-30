@@ -1,4 +1,5 @@
 import Darwin
+import CryptoKit
 import AppKit
 import Foundation
 import AVFoundation
@@ -328,6 +329,53 @@ enum MicrophoneTests {
         print("PASS optional speech copy, length, cancellation, private output and unchanged original")
     }
 
+    // No installation. Treat a scratch directory as both Resources and the mock HAL parent.
+    static func checkInstaller(in dir: URL) throws {
+        let fm = FileManager.default
+        let driver = dir.appendingPathComponent("QUANTMicrophone.driver")
+        let package = dir.appendingPathComponent("QUANTMicrophone.pkg")
+        let payload = Data("local test package".utf8)
+        let digest = SHA256.hash(data: payload).map { String(format: "%02x", $0) }.joined()
+        let manual = MicInstaller(driver: driver, resources: dir, digest: nil)
+        let installer = MicInstaller(driver: driver, resources: dir, digest: digest)
+        func denied(_ candidate: MicInstaller, _ reason: String) throws {
+            try require((try? candidate.verifiedPackage()) == nil, reason)
+        }
+
+        try require(manual.status == .manual && installer.status == .offered, "Unexpected setup mode")
+        try denied(installer, "Missing package")
+        try payload.write(to: package)
+        try denied(manual, "Package without a pinned digest")
+        try require(try installer.verifiedPackage() == package, "Wrong installer URL")
+        try Data("changed".utf8).write(to: package)
+        try denied(installer, "Modified package")
+        let duplicate = dir.appendingPathComponent("copy.pkg")
+        try payload.write(to: duplicate)
+        try fm.removeItem(at: package)
+        try fm.createSymbolicLink(at: package, withDestinationURL: duplicate)
+        try denied(installer, "Linked package")
+        try fm.removeItem(at: package)
+        try fm.moveItem(at: duplicate, to: package)
+
+        try fm.createSymbolicLink(at: driver, withDestinationURL: dir.appendingPathComponent("missing"))
+        try require(installer.status == .conflict, "Dangling driver link")
+        try fm.removeItem(at: driver)
+        let contents = driver.appendingPathComponent("Contents")
+        try fm.createDirectory(at: contents, withIntermediateDirectories: true)
+        let info = contents.appendingPathComponent("Info.plist")
+        func writeID(_ identifier: String) throws {
+            try PropertyListSerialization.data(fromPropertyList: ["CFBundleIdentifier": identifier],
+                                               format: .binary, options: 0).write(to: info)
+        }
+        try writeID("example.other.driver")
+        try require(installer.status == .conflict, "Unrelated driver")
+        try denied(installer, "Overwriting an unrelated driver")
+        try writeID("org.quant-community.mac.virtual-mic.driver")
+        try require(installer.status == .installed && manual.status == .installed, "Installed driver")
+        try denied(installer, "Reinstalling over an existing driver")
+        print("PASS microphone setup without privileges, missing/modified payload, links and occupied destinations")
+    }
+
     static func run() async throws {
         let args = CommandLine.arguments
         try require(args.count == 2 || (args.count == 3 && args[1] == "-outputDirectory"), "Pass a scratch directory.")
@@ -342,6 +390,8 @@ enum MicrophoneTests {
         try await testMemoryPreview(dir: dir)
         try storageSafety(in: dir)
         try checkMutedMonitor(at: url("monitor"))
+        try checkInstaller(in: dir)
+        try await checkVirtualMicrophone(at: url("virtual"))
         try await testLiveControls(destination: url("live-controls"))
         try await testLiveVoice(rate: 48_000, channels: 1, initialPitch: 0, destination: url("voice-mono"))
         try await testLiveVoice(rate: 44_100, channels: 2, initialPitch: -12, destination: url("voice-stereo"))
@@ -1426,24 +1476,35 @@ private extension MicrophoneTests {
         }
         play()
         let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4096)!
-        var rendered = 0, measured: MicGainSample?
-        while rendered < 48_000 * 6 {
-            let count = min(4096, 48_000 * 6 - rendered)
-            try require(try engine.renderOffline(AVAudioFrameCount(count), to: out) == .success, "Render failed")
-            rendered += count
-            let reading = chain.drain()
-            if let error = reading?.error { throw QError(verbatim: error) }
-            if let sample = reading?.calibration { measured = sample }
-        }
-        if measured == nil {
-            for _ in 0..<100 {
-                try await Task.sleep(for: .milliseconds(10))
-                let reading = chain.drain()
-                if let error = reading?.error { throw QError(verbatim: error) }
-                if let sample = reading?.calibration { measured = sample; break }
+        let total = 48_000 * 6
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        var rendered = 0, delivered = 0.0
+        var measured: MicGainSample?
+        while rendered < total || measured == nil {
+            // Offline rendering can outrun the asynchronous tap. Bound the lead
+            // while collecting the five-second sample, then render the tail too.
+            let ahead = Double(rendered) / format.sampleRate - delivered
+            if rendered < total && (measured != nil || ahead < 0.5) {
+                let count = AVAudioFrameCount(min(4096, total - rendered))
+                try require(try engine.renderOffline(count, to: out) == .success && out.frameLength == count,
+                            "Incomplete calibration render")
+                rendered += Int(out.frameLength)
+            } else {
+                if ContinuousClock.now >= deadline { break }
+                try await Task.sleep(for: .milliseconds(2))
+            }
+            guard let reading = chain.drain() else { continue }
+            if let error = reading.error { throw QError(verbatim: error) }
+            delivered = max(delivered, reading.seconds)
+            if let sample = reading.calibration {
+                try require(measured == nil, "Calibration delivered twice")
+                measured = sample
             }
         }
-        guard let measured else { throw QError("Calibration tap never completed.") }
+        guard let measured else {
+            throw QError(verbatim: "Calibration tap never completed. \(Int(rate)) Hz, \(channels) ch, " +
+                         "\(rendered) frames rendered, \(delivered) s measured.")
+        }
         // AVAudioMixerNode can use an equal-power fold for dual mono.
         // The meter must follow the actual mono mix before the +12 dB EQ.
         let scale: Float = channels == 2 && measured.peak > 0.036 ? sqrt(2) : 1
@@ -1454,5 +1515,114 @@ private extension MicrophoneTests {
         try require(chain.drain()?.calibration == nil, "Calibration delivered twice")
         try require(try await MicGainSuggestion.tune(measured) == (scale > 1 ? 10.5 : 13.5), "Incorrect suggested gain")
         return measured
+    }
+}
+
+private extension MicrophoneTests {
+    @MainActor static func checkVirtualMicrophone(at url: URL) async throws {
+        func cable(uid: String = MicVirtualDevice.quantUID, transport: UInt32 = kAudioDeviceTransportTypeVirtual,
+                   alive: Bool = true, inputs: UInt32 = 2, outputs: UInt32 = 2, rate: Double = 48_000) -> MicVirtualDevice? {
+            MicVirtualDevice(id: 37, uid: uid, name: "QUANT Microphone", transport: transport, alive: alive,
+                             rate: rate, inputs: inputs, outputs: outputs)
+        }
+        let target = cable()!
+        try require(cable(transport: kAudioDeviceTransportTypeUSB) == nil &&
+                    cable(transport: kAudioDeviceTransportTypeAggregate) == nil &&
+                    cable(alive: false) == nil && cable(inputs: 0) == nil &&
+                    cable(outputs: 1) == nil && cable(rate: 44_100) == nil,
+                    "An incompatible device could receive the microphone")
+        try target.validate(current: target, input: 1, output: 2)
+        try require((try? target.validate(current: nil, input: 1, output: 2)) == nil &&
+                    (try? target.validate(current: cable(uid: "Other"), input: 1, output: 2)) == nil &&
+                    (try? target.validate(current: target, input: 37, output: 2)) == nil &&
+                    (try? target.validate(current: target, input: 1, output: 37)) == nil,
+                    "Accepted a feedback path or a missing/replaced device")
+
+        let center = NotificationCenter()
+        var requests: [MicInputRequest] = []
+        let controller = MicController(id: "voice", notifications: center, authorize: { true },
+            startInput: { _, _, _, _, request, _ in requests.append(request) })
+        controller.virtualDevices = [target]
+        controller.start(.send(target))
+        try require(controller.activity == .idle, "Unselected output started")
+        controller.virtualUID = target.uid
+        controller.device = target.id
+        controller.start(.send(target))
+        try require(controller.activity == .idle && controller.error != nil, "Accepted feedback input")
+        controller.device = 1
+        controller.tuning.listen = true
+        controller.start(.meter)
+        try await eventually { controller.activity == .metering }
+        try require(requests == [.meter] && controller.sending == nil, "Monitoring started the virtual microphone")
+        controller.stop()
+        try await eventually { controller.activity == .idle }
+        controller.start(.send(target))
+        try await eventually { controller.activity == .metering }
+        try require(requests == [.meter, .send(target)] && controller.sending == target, "Virtual input not selected")
+        center.post(name: NSWorkspace.willSleepNotification, object: nil)
+        try await eventually { controller.activity == .idle }
+        try require(controller.sending == nil, "Virtual microphone retained after sleep")
+
+        try checkVirtualSignal(at: url)
+    }
+
+    static func checkVirtualSignal(at url: URL) throws {
+        // Pull the production AUHAL callback's buffers by hand. The input
+        // engine is in manual mode and never opens hardware.
+        let route = MicVirtualBuffer()
+        let signal = buffer(seconds: 1.5)
+        let engine = AVAudioEngine()
+        try engine.enableManualRenderingMode(.offline, format: signal.format, maximumFrameCount: 512)
+        let source = AVAudioPlayerNode()
+        engine.attach(source)
+        let chain = try MicChain(engine: engine, source: source, sourceFormat: signal.format,
+                                 format: signal.format, voice: true, tuning: .init(pitch: 12), interactive: true)
+        engine.mainMixerNode.outputVolume = 0
+        let take = MicTake()
+        try take.begin(at: url)
+        try chain.observe(take, virtual: route)
+        defer { source.stop(); engine.stop(); chain.stopObserving() }
+        source.scheduleBuffer(signal, at: nil, completionHandler: nil)
+        try engine.start()
+        source.play()
+        let monitor = AVAudioPCMBuffer(pcmFormat: signal.format, frameCapacity: 512)!
+        let stereo = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000,
+                                   channels: 2, interleaved: true)!
+        let output = AVAudioPCMBuffer(pcmFormat: stereo, frameCapacity: 512)!
+        output.frameLength = 512
+        var sent = [Float]()
+        for step in 0..<101 {
+            try require(try engine.renderOffline(512, to: monitor) == .success, "Manual voice render failed")
+            try require(UnsafeBufferPointer(start: monitor.floatChannelData![0], count: 512).allSatisfy { $0 == 0 },
+                        "Virtual microphone enabled monitoring")
+            try require(route.render(output.mutableAudioBufferList, frames: 512) == noErr, "Cable pull failed")
+            let samples = output.floatChannelData![0]
+            if step == 0 {
+                try require(!(try route.check()) && UnsafeBufferPointer(start: samples, count: 1024).allSatisfy { $0 == 0 },
+                            "Claimed signal during priming")
+            } else {
+                for i in 0..<512 {
+                    try require(samples[2 * i] == samples[2 * i + 1], "Different virtual microphone channels")
+                    sent.append(samples[2 * i])
+                }
+            }
+            _ = chain.drain()
+        }
+        engine.stop()
+        chain.stopObserving()
+        try require(try take.finish().url == url, "Missing simultaneous recording")
+        let recorded = try read(url, frames: 101 * 512)
+        try require(try route.check() && magnitude(sent, at: 880) > 0.05 && magnitude(sent, at: 440) < 0.02,
+                    "Virtual microphone received silence or raw audio")
+        try require(zip(sent, recorded).allSatisfy { abs($0 - $1) < 0.0002 }, "Virtual signal differs from WAV")
+        try require((try? route.check(now: .now + .seconds(3))) == nil, "Stalled virtual device remained active")
+        route.invalidate()
+        try require(route.render(output.mutableAudioBufferList, frames: 512) == noErr &&
+                    UnsafeBufferPointer(start: output.floatChannelData![0], count: 1024).allSatisfy { $0 == 0 },
+                    "Configuration change leaked queued samples")
+        let broken = MicVirtualBuffer()
+        try require(broken.render(monitor.mutableAudioBufferList, frames: 512) != noErr &&
+                    (try? broken.check()) == nil, "Unexpected output format was accepted")
+        print("PASS virtual microphone selection, feedback checks, interruption, processed stereo, muted monitor, WAV and device loss")
     }
 }

@@ -29,6 +29,37 @@ enum CaptureSaveKey: String, CaseIterable {
     var chord: String? { code == nil ? nil : "⌃⌥⌘" + rawValue }
 }
 
+enum CapturePhase: String {
+    case idle = "Ready"
+    case picking = "Choose a source in macOS"
+    case starting = "Starting capture…"
+    case running = "Capturing"
+    case stopping = "Finishing capture…"
+}
+
+// Background continuation belongs to the current replay session. A pending
+// picker, a starting stream, and a recording never keep the app open.
+struct CaptureContinuity {
+    var replay = false
+    var optedIn = false
+
+    func keepsRunning(in phase: CapturePhase) -> Bool {
+        replay && optedIn && phase == .running
+    }
+
+    func canStop(in phase: CapturePhase) -> Bool {
+        phase != .idle && phase != .stopping
+    }
+
+    func stopsWhenLeaving(in phase: CapturePhase) -> Bool {
+        canStop(in: phase) && !keepsRunning(in: phase)
+    }
+
+    func canSave(in phase: CapturePhase, buffered: Int, saving: Bool) -> Bool {
+        replay && phase == .running && buffered > 0 && !saving
+    }
+}
+
 struct CaptureSettings {
     static let longHistory = 120
     static let replayHistories = [5, 10, 15, 30, 45, 60, longHistory]
@@ -300,7 +331,7 @@ final class CaptureReplay: NSObject, SCStreamOutput, @unchecked Sendable {
     private var lastEncoded = CMTime.invalid
     private var lastKey = CMTime.invalid
 
-    init(width: Int, height: Int, settings: CaptureSettings,
+    init(width: Int, height: Int, settings: CaptureSettings, automaticIdleFrames: Bool = true,
          progress: @escaping @Sendable (Int) -> Void, failed: @escaping @Sendable (String) -> Void) throws {
         self.failed = failed
         let fps = settings.replayFrameRate
@@ -330,6 +361,8 @@ final class CaptureReplay: NSObject, SCStreamOutput, @unchecked Sendable {
             throw QError("This capture size or frame rate is unavailable. Try a smaller size or lower frame rate.")
         }
         encoder = session
+        // A caller supplying a synthetic timeline drives advanceIdle itself.
+        guard automaticIdleFrames else { return }
         let tick = DispatchSource.makeTimerSource(queue: queue)
         tick.schedule(deadline: .now() + .milliseconds(250), repeating: .milliseconds(250))
         tick.setEventHandler { [weak self] in self?.repeatStaticImage() }

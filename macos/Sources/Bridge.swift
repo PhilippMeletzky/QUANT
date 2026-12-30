@@ -20,13 +20,16 @@ struct BridgeSelection {
     let source: QShareSource?
     let route: AudioDeviceID
     let typing: Bool
+    let relay: BridgeCameraRelay?
 
-    init(mode: BridgeMode, ip: String, source: QShareSource? = nil, route: AudioDeviceID, typing: Bool) {
+    init(mode: BridgeMode, ip: String, source: QShareSource? = nil, route: AudioDeviceID, typing: Bool,
+         relay: BridgeCameraRelay? = nil) {
         self.mode = mode
         self.ip = ip
         self.source = mode == .mirror ? source : nil
         self.route = mode == .microphone ? route : 0
         self.typing = mode == .touchpad && typing
+        self.relay = mode == .camera ? relay : nil
     }
 
     var canStart: Bool { !ip.isEmpty && (mode != .mirror || source != nil) }
@@ -39,6 +42,7 @@ final class BridgeSession: ObservableObject {
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var message = ""
     let camera = BridgeCameraFeed()
+    @Published private(set) var relayStatus: BridgeCameraRelay.Status?
     var preview: CGImage? { camera.preview }
     @Published private(set) var sharing = false
     @Published var pointerReady = false
@@ -135,7 +139,7 @@ final class BridgeSession: ObservableObject {
             self.receive(event)
         }
         self.link = link
-        link.start(mode: selection.mode, ip: selection.ip, typing: selection.typing)
+        link.start(mode: selection.mode, ip: selection.ip, typing: selection.typing, relay: selection.relay)
     }
 
     typealias Choose = @MainActor (QShareSource, @escaping QSourcePicker.Reply) throws -> QSourcePicker?
@@ -228,6 +232,8 @@ final class BridgeSession: ObservableObject {
             capture?.setMirrorVideo(generation, profile: profile)
         case .mirrorPaused where phase == .connected && mode == .mirror:
             capture?.setMirrorVideo(nil)
+        case .relay(let status) where phase == .connected && selection.relay != nil:
+            relayStatus = status
         case .jpegReason(let reason) where phase == .connected && mode == .camera:
             camera.jpegReason = reason
         case .camera(let frame) where phase == .connected && mode == .camera:
@@ -290,6 +296,7 @@ final class BridgeSession: ObservableObject {
         link?.stop()
         link = nil
         selection = nil
+        relayStatus = nil
         work?.cancel()
         work = nil
         accessMonitor?.cancel()

@@ -71,6 +71,10 @@ jobs:
           esac
           test "$(rustc -vV | sed -n 's/^host: //p')" = "$target"
 
+      - name: Simulate temporary download limits without administrator privileges
+        # Keep the fixture's private Unix socket path short on both runners.
+        run: TMPDIR=/tmp /usr/bin/python3 macos/Tests/TemporaryLimitTests.py -v
+
       - name: Check shared code and native Rust contracts
         run: |
           set -euo pipefail
@@ -103,6 +107,27 @@ jobs:
           /usr/bin/python3 macos/test.py "$app" --jobs 2 --strict \
             --allow-optional SystemToolsTests --allow-optional OnlineTests --allow-optional FileToolsTests \
             --allow-optional MediaTests --allow-optional VideoCoverTests --allow-optional ScreenTests
+
+      - name: Test the virtual microphone with a simulated audio host
+        run: macos/VirtualMic/build.sh "$RUNNER_TEMP/virtual-mic"
+
+      - name: Build and inspect the network filter without installing it
+        run: macos/TrafficFilter/build.sh --stage dist/macos/QUANT.app "$RUNNER_TEMP/filter/QUANT.app"
+
+      - name: Check the optional limiter and microphone installer outside the release package
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/limiter-compile"
+          QUANT_EXPERIMENTAL_LIMITER=1 QUANT_MIC_INSTALLER=1 SWIFT_OPT=-Onone macos/build.sh "$out"
+          pkg="$out/QUANT.app/Contents/Resources/QUANTMicrophone.pkg"
+          test -s "$pkg"
+          test "$(plutil -extract QUANTMicPackageSHA256 raw "$out/QUANT.app/Contents/Info.plist")" = "$(shasum -a 256 "$pkg" | cut -d' ' -f1)"
+          test ! -e dist/macos/QUANT.app/Contents/Resources/QUANTMicrophone.pkg
+          test "$(plutil -extract QUANTExperimentalLimiter raw "$out/QUANT.app/Contents/Info.plist")" = true
+          if plutil -extract QUANTExperimentalLimiter raw dist/macos/QUANT.app/Contents/Info.plist >/dev/null 2>&1; then
+            echo "Unexpected experimental limiter flag in the standard package." >&2
+            exit 1
+          fi
 
       - name: Test decoded media with pinned FFmpeg
         if: github.event_name == 'workflow_dispatch' && inputs.media && matrix.arch == 'arm64'

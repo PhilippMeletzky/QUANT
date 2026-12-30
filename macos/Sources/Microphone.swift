@@ -233,9 +233,9 @@ final class MicChain {
         return time
     }
 
-    func observe(_ take: MicTake, calibrate: Bool = false) throws {
+    func observe(_ take: MicTake, calibrate: Bool = false, virtual: MicVirtualBuffer? = nil) throws {
         guard capture == nil else { throw QError("The input is already being monitored.") }
-        let buffer = try MicCaptureBuffer(take: take, calibrate: calibrate)
+        let buffer = try MicCaptureBuffer(take: take, calibrate: calibrate, virtual: virtual)
         if calibrate {
             // The input mixer precedes the EQ and limiter. Collect complete
             // pre-gain blocks using the same queue as the recording meter.
@@ -420,6 +420,7 @@ struct MicReading: Sendable {
     var seconds: Double = 0
     var error: String?
     var calibration: MicGainSample? = nil
+    var virtualSignal = false
 }
 
 /// The live engine drains audio to disk on its own actor, away from the render thread.
@@ -575,11 +576,13 @@ private final class MicCaptureBuffer {
     private let failed = Atomic<Bool>(false)
     private let block: AVAudioPCMBuffer
     private let take: MicTake
+    private let virtual: MicVirtualBuffer?
     let measuringInput: Bool
     // Only the reader touches the accumulator. The tap only copies samples.
     private var measurement: MicGainBlocks?
 
-    init(take: MicTake, calibrate: Bool) throws {
+    init(take: MicTake, calibrate: Bool, virtual: MicVirtualBuffer?) throws {
+        self.virtual = virtual
         measuringInput = calibrate
         if calibrate { measurement = MicGainBlocks() }
         let format = try MicWAV.format(channels: 1)
@@ -612,6 +615,7 @@ private final class MicCaptureBuffer {
         let offset = start % Self.capacity
         let first = min(frames, Self.capacity - offset)
         if silent {
+            virtual?.append(nil, frames: frames)
             samples.advanced(by: offset).update(repeating: 0, count: first)
             if first < frames { samples.update(repeating: 0, count: frames - first) }
         } else {
@@ -621,6 +625,7 @@ private final class MicCaptureBuffer {
                 failed.store(true, ordering: .releasing)
                 return
             }
+            virtual?.append(source, frames: frames)
             samples.advanced(by: offset).update(from: source, count: first)
             if first < frames { samples.update(from: source.advanced(by: first), count: frames - first) }
         }
@@ -661,7 +666,13 @@ private final class MicCaptureBuffer {
 }
 
 enum MicInputRequest: Equatable, Sendable {
-    case meter, measureGain, record(String)
+    case meter, measureGain, record(String), send(MicVirtualDevice)
+
+    var virtualDevice: MicVirtualDevice? {
+        if case .send(let device) = self { return device }
+        return nil
+    }
+
     var recordingStem: String? {
         if case .record(let stem) = self { return stem }
         return nil
@@ -679,6 +690,15 @@ actor MicLiveEngine {
     private var observer: NSObjectProtocol?
     private var take: MicTake?
     private var polling: Task<Void, Never>?
+    private var virtual: MicVirtualOutput?
+    private var voiceInput = false
+
+    func virtualDevices() -> [MicVirtualDevice] {
+        let devices = (try? AudioHardwareSystem.shared.devices) ?? []
+        return devices.compactMap(MicVirtualDevice.init).sorted {
+            $0.name.localizedStandardCompare($1.name) == .orderedAscending
+        }
+    }
 
     func devices() -> [MicInput] {
         let devices = (try? AudioHardwareSystem.shared.devices) ?? []
@@ -696,7 +716,17 @@ actor MicLiveEngine {
         guard engine == nil else { throw QError("The microphone is already active.") }
         let newEngine = AVAudioEngine()
         let input = newEngine.inputNode
-        if device != 0 { try input.auAudioUnit.setDeviceID(device) }
+        if voice && tuning.listen { try MicVirtualDevice.checkMonitor() }
+        var inputID = device
+        if request.virtualDevice != nil {
+            guard voice else { throw MicVirtualDevice.unavailable }
+            if inputID == 0 { inputID = try AudioHardwareSystem.shared.defaultInputDevice?.id ?? 0 }
+            guard inputID != 0, inputID != request.virtualDevice?.id else {
+                throw QError("Choose a different microphone and Mac sound output to avoid a feedback loop.")
+            }
+        }
+        if inputID != 0 { try input.auAudioUnit.setDeviceID(inputID) }
+        let route = request.virtualDevice.map { MicVirtualOutput(target: $0, input: inputID) }
         let hardware = input.inputFormat(forBus: 0)
         let source = input.outputFormat(forBus: 0)
         let output = newEngine.outputNode.outputFormat(forBus: 0)
@@ -707,13 +737,15 @@ actor MicLiveEngine {
         }
         let destination = try request.recordingStem.map { try Q.uniqueOutput($0, ext: "wav") }
         try start(engine: newEngine, source: input, format: source, voice: voice, tuning: tuning,
-                  destination: destination, calibrate: request == .measureGain, update: update)
+                  destination: destination, calibrate: request == .measureGain, route: route, update: update)
+        voiceInput = voice
     }
 
     // Keep hardware discovery separate from the audio graph and recording lifecycle.
     // Tests feed a player node on an offline engine without constructing an input node.
     func start(engine newEngine: AVAudioEngine, source: AVAudioNode, format sourceFormat: AVAudioFormat,
                voice: Bool, tuning: MicTuning, destination: URL?, calibrate: Bool = false,
+               route: MicVirtualOutput? = nil,
                update: @escaping @Sendable (MicReading) -> Void) throws {
         try Task.checkCancellation()
         guard engine == nil else { throw QError("The microphone is already active.") }
@@ -724,17 +756,20 @@ actor MicLiveEngine {
         let freshTake = MicTake()
         if let destination { try freshTake.begin(at: destination) }
         do {
-            try newChain.observe(freshTake, calibrate: calibrate)
+            try newChain.observe(freshTake, calibrate: calibrate, virtual: route?.buffer)
             try Task.checkCancellation()
             // AVFAudio may raise an Objective-C exception instead of returning
             // an NSError while validating a hardware input graph.
             try MicEngineGuard.start(newEngine)
+            try route?.start()
         } catch {
+            route?.stop()
             newEngine.stop()
             newChain.stopObserving()
             _ = try? freshTake.finish()
             throw error
         }
+        virtual = route
         take = freshTake
         engine = newEngine
         chain = newChain
@@ -745,15 +780,32 @@ actor MicLiveEngine {
                 if let reading = await self.poll() { update(reading) }
             }
         }
+        let outputBuffer = route?.buffer
         observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange,
                                                            object: newEngine, queue: nil) { _ in
+            outputBuffer?.invalidate()
             update(MicReading(error: String(localized: "The audio device changed. Check your headphones and restart the input.")))
         }
     }
 
-    private func poll() -> MicReading? { Task.isCancelled ? nil : chain?.drain() }
+    private func poll() -> MicReading? {
+        guard !Task.isCancelled else { return nil }
+        var reading = chain?.drain()
+        if let virtual {
+            do {
+                let signal = try virtual.check()
+                if reading == nil { reading = MicReading() }
+                reading?.virtualSignal = signal
+            } catch {
+                virtual.stop()
+                return MicReading(error: error.localizedDescription)
+            }
+        }
+        return reading
+    }
 
     func apply(_ tuning: MicTuning) throws {
+        if voiceInput && tuning.listen { try MicVirtualDevice.checkMonitor() }
         engine?.mainMixerNode.outputVolume = tuning.listen ? tuning.volume / 100 : 0
         try chain?.apply(tuning)
     }
@@ -784,6 +836,9 @@ actor MicLiveEngine {
         observer = nil
         polling?.cancel()
         polling = nil
+        virtual?.stop()
+        virtual = nil
+        voiceInput = false
         engine?.stop()
         let last = chain?.stopObserving()
         engine = nil

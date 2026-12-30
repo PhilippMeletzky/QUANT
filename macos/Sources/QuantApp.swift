@@ -7,7 +7,9 @@ import SwiftUI
         NSApp.setActivationPolicy(.regular)
         NSApp.activate()
     }
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        !CaptureController.shared.keepsBuffering
+    }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !closing else { return .terminateLater }
         closing = true
@@ -61,7 +63,7 @@ struct QuantMacApp: App {
                               FileManager.default.fileExists(atPath: resources.appendingPathComponent($0).path)
                           }) else { throw QError("Missing language resources.") }
                     guard let ui = Bundle.main.resourceURL?.appendingPathComponent("ui"),
-                          ["mark.png", "mobile.html", "bridge.cjs", "mac-camera.js", "mac-mirror.js"].allSatisfy({ FileManager.default.fileExists(atPath: ui.appendingPathComponent($0).path) })
+                          ["mark.png", "mobile.html", "bridge.cjs", "mac-rtsp.cjs", "mac-camera.js", "mac-mirror.js"].allSatisfy({ FileManager.default.fileExists(atPath: ui.appendingPathComponent($0).path) })
                     else { throw QError("Missing UI resources.") }
                 }
                 exit(0)
@@ -74,7 +76,7 @@ struct QuantMacApp: App {
 
     var body: some Scene {
         Window("QUANT", id: "main") {
-            MacRootView(model: model)
+            QuantWindowContent(model: model)
         }
         .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentSize)
@@ -108,5 +110,36 @@ struct QuantMacApp: App {
                 Link("QUANT Project", destination: URL(string: "https://github.com/noqter/QUANT")!)
             }
         }
+    }
+}
+
+private struct QuantWindowContent: View {
+    @ObservedObject var model: MacWorkspace
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        MacRootView(model: model)
+            .background {
+                QuantWindowAttachment().allowsHitTesting(false)
+            }
+            .onAppear {
+                CaptureController.shared.openWindow = { replay in
+                    openWindow(id: "main")
+                    model.openCapture(replay: replay)
+                }
+            }
+    }
+}
+
+// Use the actual SwiftUI host window even when a picker or menu has focus.
+private struct QuantWindowAttachment: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { QuantWindowObserver() }
+    func updateNSView(_ view: NSView, context: Context) {}
+}
+
+private final class QuantWindowObserver: NSView {
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let window { CaptureController.shared.windowOpened(window) }
     }
 }

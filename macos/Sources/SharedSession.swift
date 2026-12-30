@@ -6,6 +6,9 @@ import Combine
 enum QSession {
     // AppKit sends willTerminate only after outstanding quit replies arrive.
     static let quitRequested = Notification.Name("QUANT.quitRequested")
+    // A replay can outlive the main window. Other interactive tools still
+    // need the same stop signal they received on a full application quit.
+    static let windowClosed = Notification.Name("QUANT.windowClosed")
     static let interruptions = [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification,
                                 NSWorkspace.screensDidSleepNotification]
 
@@ -33,7 +36,7 @@ enum QSession {
         let events = interruptions
             .filter { includeDisplaySleep || $0 != NSWorkspace.screensDidSleepNotification }
             .map { workspace.publisher(for: $0) }
-        return Publishers.MergeMany(events + [app.publisher(for: quitRequested)])
+        return Publishers.MergeMany(events + [app.publisher(for: quitRequested), app.publisher(for: windowClosed)])
     }
 
     @MainActor static var interruptionsPublisher: Publishers.MergeMany<NotificationCenter.Publisher> {

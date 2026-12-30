@@ -56,6 +56,7 @@ enum BridgeEvent {
     case ready, clear, closed, mirrorPaused, mirror(UInt32, BridgeMirrorEncoder.Profile)
     case camera(BridgeCameraFrame), snapshot(UInt32)
     case jpegReason(BridgeJPEGReason)
+    case relay(BridgeCameraRelay.Status), relayJPEG(UInt32)
     case speaker(BridgeSpeakerReport)
     case pcm(Data)
     case input(BridgeInput)
@@ -153,6 +154,7 @@ enum BridgeProtocol {
         let mirrorLevel: BridgeMirrorEncoder.Profile?, mirrorPaused: Bool?
         let jpeg: Data?, fps: Int?, pcm: Data?, input: BridgeInput?, jpegReason: String?
         let speaker: BridgeSpeakerReport?
+        let relay: BridgeCameraRelay.Status?, relayJPEG: UInt32?
     }
 
     static func event(_ line: Data, mode: BridgeMode, ip: String) -> BridgeEvent? {
@@ -183,6 +185,8 @@ enum BridgeProtocol {
             if let generation = reply.mirror { return .mirror(generation, reply.mirrorLevel ?? .full) }
         case .camera:
             if reply.clear == true { return .clear }
+            if let state = reply.relay { return .relay(state) }
+            if let id = reply.relayJPEG { return .relayJPEG(id) }
             if let raw = reply.jpegReason, let reason = BridgeJPEGReason(rawValue: raw) { return .jpegReason(reason) }
             if let session = reply.snapshot { return .snapshot(session) }
             if let jpeg = reply.jpeg, let frame = cameraJPEG(jpeg, fps: reply.fps ?? 0) { return .camera(frame) }
@@ -295,7 +299,7 @@ final class BridgeLink: @unchecked Sendable {
         }
     }
 
-    func start(mode: BridgeMode, ip: String, typing: Bool) {
+    func start(mode: BridgeMode, ip: String, typing: Bool, relay: BridgeCameraRelay? = nil) {
         writer.async { [self] in
             guard !lock.withLock({ stopped }) else { return }
             do {
@@ -312,12 +316,15 @@ final class BridgeLink: @unchecked Sendable {
                 let page = try BridgeProtocol.mobilePage(html, mode: mode, typing: typing, script: script,
                                                          german: BridgeProtocol.phoneLabels())
                 let tls = try BridgeProtocol.identity(for: ip, launch: launchChild)
-                let config: [String: Any] = ["mode": mode.rawValue, "ip": ip, "cert": tls.cert, "key": tls.key,
+                var config: [String: Any] = ["mode": mode.rawValue, "ip": ip, "cert": tls.cert, "key": tls.key,
                                             "binaryPreview": mode == .camera, "videoMirror": mode == .mirror,
                                             "mirrorLevels": BridgeMirrorEncoder.Profile.allCases.count,
                                             "shortAudio": mode == .speaker,
                                             "cameraExtensionMissing": mode == .camera && script == nil,
                                             "en": true, "html": page]
+                if mode == .camera, let relay {
+                    config["lemur"] = ["port": relay.port, "token": relay.token] as [String: Any]
+                }
                 var line = try JSONSerialization.data(withJSONObject: config)
                 line.append(10)
                 let process = Process(), output = Pipe()
@@ -341,6 +348,10 @@ final class BridgeLink: @unchecked Sendable {
 
     private func read(_ source: FileHandle, mode: BridgeMode, ip: String) {
         let decoder = mode == .camera ? BridgeVideoReceiver() : nil
+        // The helper forwards phone H.264 unchanged. Only a connected RTSP
+        // viewer of a JPEG-only phone needs VideoToolbox on the Mac.
+        var relayJPEG: (id: UInt32, encoder: BridgeJPEGRelay)?
+        let jpegWriter = DispatchSemaphore(value: 1)
         var traffic = BridgeCameraTraffic()
         var lastCodec: BridgeCameraFrame.Codec?
         func present(_ picture: BridgeCameraFrame, bytes: Int) {
@@ -354,6 +365,16 @@ final class BridgeLink: @unchecked Sendable {
             if let decoder, let frame = BridgeProtocol.cameraJPEG(data, fps: fps) {
                 decoder.reset()
                 present(frame, bytes: data.count)
+                if let output = relayJPEG, jpegWriter.wait(timeout: .now()) == .success {
+                    let bytes = try? output.encoder.encode(frame.image)
+                    let packet = String(output.id) + ":" + (bytes?.base64EncodedString() ?? "")
+                    if bytes == nil { relayJPEG = nil }
+                    self.writer.async { [self] in
+                        defer { jpegWriter.signal() }
+                        guard !self.lock.withLock({ self.stopped }) else { return }
+                        self.write("relayVideo", value: packet)
+                    }
+                }
             }
         }, video: { [self] packet in
             decoder?.receive(packet, preview: { present($0, bytes: packet.data.count) }, send: send)
@@ -368,6 +389,10 @@ final class BridgeLink: @unchecked Sendable {
                     sink(bytes)
                     return
                 }
+            }
+            if case .relayJPEG(let id) = event {
+                relayJPEG = id == 0 ? nil : (id, BridgeJPEGRelay())
+                return
             }
             if case .snapshot(let session) = event {
                 decoder?.snapshot(session, send: send)

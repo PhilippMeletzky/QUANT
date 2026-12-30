@@ -17,7 +17,7 @@ def verify(app):
         raise ValueError("Expected a QUANT.app directory")
     with (app / "Contents/Info.plist").open("rb") as stream:
         if plistlib.load(stream)["CFBundleIdentifier"] != "org.quant-community.mac.alpha":
-            raise ValueError("Expected the QUANT macOS Alpha bundle")
+            raise ValueError("Expected the QUANT macOS bundle")
     subprocess.run(["codesign", "--verify", "--strict", "--deep", "--all-architectures", app], check=True)
 
 

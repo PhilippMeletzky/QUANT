@@ -22,7 +22,7 @@ struct AppHelper: Identifiable {
 
 enum Q {
     static let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
-    static let release = "Alpha 3.4" + (build.map { " · Build \($0)" } ?? "")
+    static let release = "Beta 1" + (build.map { " · Build \($0)" } ?? "")
     static let base = "QUANT" + ((Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
         .map { " \($0)" } ?? "")
 

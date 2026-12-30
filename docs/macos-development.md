@@ -43,6 +43,10 @@ flowchart TD
 | Native text and image processing | [Text operations](../macos/Sources/TextTools.swift), [images](../macos/Sources/Pictures.swift) | TextTests, PictureTests and the [shared text contract](../tests/fixtures/text-transforms.json) |
 | File transfer and media pairing | [Network selection](../macos/Sources/SharedLAN.swift), [file server](../macos/Sources/Phone.swift), [session](../macos/Sources/Bridge.swift) | PhoneTests, BridgeFixtures, including code comparison and expired choices |
 | Source consent and size | [System picker](../macos/Sources/SharedSourcePicker.swift), [recording](../macos/Sources/Capture.swift), [mirroring](../macos/Sources/BridgeMedia.swift) | CaptureTests, BridgeFixtures, window closure and cancelled selections |
+| Repeated pointer events | [Button mapping](../macos/Sources/ClickRate.swift), [target lifetime](../macos/Sources/PointerClicker.swift) | ClickRateTests and ClickerFlowTests. Verify side buttons in a willing test app. |
+| Background replay | [Capture owner and menu](../macos/Sources/CapturePanel.swift), [app lifecycle](../macos/Sources/QuantApp.swift) | CaptureTests. In a live session try closing the window, saving, reopening and stopping. |
+| Virtual voice output | [Device and buffer](../macos/Sources/MicVirtual.swift), [setup checks](../macos/Sources/MicInstaller.swift), [optional driver](../macos/VirtualMic/README.md) | MicrophoneTests and the standalone driver test. Verify a separate receiver with consent. |
+| Download scopes | [Direct](../macos/Sources/LimitedDownload.swift), [budget](../macos/Sources/TrafficPolicy.swift), [optional filter](../macos/TrafficFilter/README.md) | PrivacyTests, TrafficTests and the unsigned packaging check. Validate activation and actual rates on a provisioned Mac. |
 | The phone page | [Shared page](../ui/mobile.html), [bridge](../ui/bridge.cjs), [Mac transport](../macos/Sources/BridgeIO.swift) | Both default and Mac senders, BridgeFixtures, synthetic WebKit and the appropriate camera or audio suite |
 | Native Mac copy | [German resources](../macos/Resources/de.lproj), [translation checks](../macos/check-localizations.py) | Build with `QUANT_CHECK_STRINGS=1`. Exercise English and German at the minimum window size. |
 
@@ -112,7 +116,7 @@ The [basic build](macos.md#build) targets the build Mac's architecture and macOS
 | --- | --- | --- |
 | Native arm64 core | Rust arm64 standard library and Apple SDK | Oldest macOS runtime, device and permission matrix |
 | Expanded arm64 | Add the [pinned components](macos.md#optional-tools) | Service availability, physical devices, component review before distribution |
-| x86_64 or universal core | Add the target libraries for all requested slices | Native Intel app launch, every GPU and media path and power use |
+| x86_64 or universal core | Add the target libraries for all requested slices | Interactive use on Intel hardware, GPU and media paths, power use and both slices of a universal app |
 | Universal with Node.js and yt-dlp | Stage both slices with `fetch-tools.sh` | Real Intel browser pairing and helper startup |
 | Extra media or voice runtimes | Supply compatible binaries and all matching dependencies | The supplied FFmpeg 15 and ONNX Runtime recipes are arm64 only |
 
@@ -140,7 +144,7 @@ The deployment target stays at 15. Newer UI materials and input APIs are availab
 
 ## Verification
 
-For a first contribution, run five Swift checks before building the app. They use the checkout, Apple’s toolchain and Python. They cover the catalog contract, text commands, library indexing and click planning. The two click suites use simulated events. No Rust build, optional tools or permission grants are required.
+For a first contribution, run the standalone Swift checks before building the app. They use the checkout, Apple’s toolchain and Python. They cover the catalog contract, text commands, library indexing, click planning and shared traffic budgets. Click tests construct events without posting them. Traffic tests use a virtual clock. No Rust build, optional tools or permission grants are required.
 
 ```sh
 /usr/bin/python3 macos/test.py --standalone --strict
@@ -232,12 +236,39 @@ app=dist/macos-expanded/QUANT.app
 ```
 
 - **Default** runs the service, controller, catalog, package consumption and offline integration suites. Select a subset with `--only`. A stale input stamp is an error under `--strict`. Without strict mode, inspect skipped suites and optional checks in the log or JSON.
-- **Extended** adds six more serial suites. The default profile already isolates scheduling-sensitive tests from other compilers. Generated video travels through WebKit and a loopback connection with physical camera access denied. Tests exercise upload recovery, camera switching and the page used by OBS. This path excludes Wi-Fi, a physical camera, display scanout and OBS Studio itself.
+- **Extended** adds serial media and timing suites. The default profile already isolates scheduling-sensitive tests from other compilers. Generated video travels through WebKit and a loopback connection with physical camera access denied. Tests exercise upload recovery, camera switching and the page used by OBS. This path excludes Wi-Fi, a physical camera, display scanout and OBS Studio itself.
 - **Layouts** renders every active panel at two sizes in English and German under four appearance combinations. Rendering detects failures to construct or lay out a panel. It cannot judge clipping, speech output or interaction quality on every display. Review the focused panels and keyboard path separately. Inspect optional `--snapshots DIRECTORY` results for paths and addresses before sharing.
 - **Owned-window capture** is opt-in. Run it in a GUI session with an awake display. The suite captures a generated window belonging to the test process without sound. It checks live text changes, cancellation, saved frames and replay. A sleeping display can supply a still frame without updates, so the suite reports a skipped check and strict mode fails in that case. The system picker and user-selected sources need a separate interactive test.
 - **Hardware checks** include a clean install, permission allow, refusal and revocation, actual microphones, system audio, screen selection, external displays, a paired phone, service availability, translation packs, VoiceOver and older systems. Use disposable files for Trash, restore and move operations. Keep screenshots and private data out of test logs.
 
-The [GitHub Actions workflow](../.github/workflows/macos.yml) requests read access to repository contents, uses a pinned checkout action, selects Xcode 26.3 and Rust 1.101.0, and prepares separate macOS 15 jobs for arm64 and x86_64. The jobs build and package the core locally. They have no release or upload step. Check [runner image availability](https://github.com/actions/runner-images) before changing labels. A local rehearsal or a translated process does not substitute for either hosted job.
+### Optional microphone setup
+
+The [driver checks](../macos/VirtualMic/README.md) load the real plug-in into a simulated audio host. The app tests use scratch files for missing, altered and linked packages, an occupied destination and an existing driver. The opt-in CI build checks the installer digest and ensures that the standard package excludes it. None of these checks installs the driver.
+
+For a separate device test, use a test Mac and a consenting user. Check cancellation first. After installation and a restart, select a physical source and send an effect to a local recording app through QUANT Microphone. With monitoring off, verify pitch, left and right channels, and silence after stopping. Repeat with two receivers and disconnect one. Remove the driver, restart and verify that the device disappears and the system defaults are unchanged.
+
+### Optional LemurCam output
+
+The phone, confirmation and OBS feed use the existing bridge. Only an approved Virtual Camera session with **LemurCam** selected starts the RTSP server in [mac-rtsp.cjs](../ui/mac-rtsp.cjs). It uses the packaged Node runtime and binds to IPv4 loopback on a random saved port. H.264 access units go directly to RTP over TCP. A local JPEG viewer request starts [BridgeJPEGRelay](../macos/Sources/BridgeJPEGRelay.swift), which reuses the mirror encoder. Session teardown ends the helper and its sockets.
+
+[BridgeCameraRelay](../macos/Sources/BridgeCameraRelay.swift) keeps the reusable address in a private file under Application Support. Keep that URL out of logs, issues, command lines and screenshots. Treat the playback indicator as a local client request. It cannot confirm what another meeting participant sees.
+
+[LemurInstaller](../macos/Sources/LemurInstaller.swift) pins the archive digest, signing team and bundle identifiers. To update the download, verify the upstream release and both signatures. Retest the Finder move, actual launch location and CoreMediaIO device UID in [LemurCamera](../macos/Sources/LemurCamera.swift). LemurCam ships separately. QUANT leaves extension consent and adding sources to the user.
+
+Run these checks against an expanded build with Node and FFmpeg. Set `LEMURCAM_TEST_ARCHIVE` to a local official v1.8 ZIP to include the real signature and modified-bundle checks. The installer fixture never installs or launches anything.
+
+```sh
+python3 macos/test.py dist/macos-expanded/QUANT.app --strict \
+  --only LemurInstallerTests BridgeFixtures CameraJPEGRelayTests CameraVideoTests CameraWebTests CatalogTests
+```
+
+For a manual check, start with no installed copy, then test cancellation, the Finder move, user approval, a saved source and a second session with LemurCam closed. Check camera selection, motion and stop in a meeting app. Recheck OBS separately. The automated fixtures use generated pictures and cannot verify system extension activation or a physical phone.
+
+### Continuous integration
+
+The [GitHub Actions workflow](../.github/workflows/macos.yml) uses read-only repository access, a pinned checkout action, Xcode 26.3 and Rust 1.101.0. It builds the core app on macOS 26 (Apple silicon) and macOS 15 (Intel). Each job uploads its ZIP as a test artifact before the app tests run. Check the job results before using an artifact. These builds do not create a release.
+
+The workflow also tests the virtual microphone with a simulated host and inspects a staged network filter. Neither component is installed or activated. A manual run can include pinned FFmpeg checks on Apple silicon. Check [runner image availability](https://github.com/actions/runner-images) before changing labels. Record translated and native runs separately.
 
 ## Reproducing a local package
 

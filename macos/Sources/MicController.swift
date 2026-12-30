@@ -30,6 +30,11 @@ final class MicController: ObservableObject {
     @Published var device: AudioDeviceID = 0 {
         didSet { if device != oldValue { suggestedGain = nil } }
     }
+    @Published private(set) var driverStatus: MicInstaller.Status = .manual
+    @Published var virtualDevices: [MicVirtualDevice] = []
+    @Published var virtualUID = ""
+    @Published private(set) var sending: MicVirtualDevice?
+    var selectedVirtual: MicVirtualDevice? { virtualDevices.first { $0.uid == virtualUID } }
     @Published var useFile = false
     @Published var useModel = false
     @Published var modelPort = "18888"
@@ -102,7 +107,14 @@ final class MicController: ObservableObject {
 
     func refresh() async {
         let inputs = await live.devices()
+        let outputs = id == "voice" ? await live.virtualDevices() : []
         guard activity == .idle else { return }
+        if id == "voice" { driverStatus = MicInstaller().status }
+        virtualDevices = outputs
+        if selectedVirtual == nil {
+            // Third-party cables always require an explicit choice.
+            virtualUID = outputs.first { $0.uid == MicVirtualDevice.quantUID }?.uid ?? ""
+        }
         if !inputs.contains(where: { $0.id == device }) { device = 0 }
         devices = inputs
     }
@@ -114,10 +126,18 @@ final class MicController: ObservableObject {
         let record = request.recordingStem != nil
         let calibrate = request == .measureGain
         guard activity == .idle || (running && record), !calibrate || id == "narration" else { return }
+        if let target = request.virtualDevice {
+            guard id == "voice", !useFile, target == selectedVirtual else { return }
+            guard target.id != device else {
+                error = String(localized: "Choose a different microphone and Mac sound output to avoid a feedback loop.")
+                return
+            }
+        }
         error = nil
         suggestedGain = nil
         if !running {
             session = UUID()
+            sending = request.virtualDevice
             reading = MicReading()
         }
         let token = session
@@ -159,6 +179,7 @@ final class MicController: ObservableObject {
             } catch {
                 guard session == token else { return }
                 self.error = error.localizedDescription
+                if !running { sending = nil }
                 activity = running ? .metering : .idle
             }
         }
@@ -210,6 +231,7 @@ final class MicController: ObservableObject {
                 if let reason, reason != detail { self.error = "\(reason) \(detail)" }
                 else { self.error = detail }
             }
+            sending = nil
             reading = MicReading()
             activity = .idle
         }

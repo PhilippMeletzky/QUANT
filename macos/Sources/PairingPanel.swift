@@ -12,6 +12,10 @@ struct BridgePanel: View {
     @State private var route: AudioDeviceID = 0
     @State private var typing = false
     @State private var askedForAccess = false
+    @AppStorage("camera.useLemurCam") private var useLemur = false
+    @StateObject private var lemur = LemurSetup()
+
+    private var wantsLemur: Bool { mode == .camera && useLemur }
 
     private var needsAccess: Bool {
         mode == .touchpad ? !session.pointerReady : mode.needsRecordingAccess && !session.recordingReady
@@ -41,7 +45,9 @@ struct BridgePanel: View {
 
     private var scope: String {
         switch mode {
-        case .camera: return String(localized: "Preview your phone camera here or add its local Browser source to OBS. Start Virtual Camera in OBS to use it in other apps.")
+        case .camera: return wantsLemur
+            ? String(localized: "QUANT opens LemurCam when you approve the phone. Apps on this Mac with the saved address can read the video during this session.")
+            : String(localized: "Preview your phone camera here or add its local Browser source to OBS. Start Virtual Camera in OBS to use it in other apps.")
         case .microphone: return String(localized: "Play your phone microphone through a Mac audio output. Use headphones to prevent feedback.")
         case .touchpad: return typing
             ? String(localized: "Your approved phone can move the pointer, click, scroll, control media and type in the active app.")
@@ -120,7 +126,13 @@ struct BridgePanel: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             recheckAccess()
         }
+        .task(id: wantsLemur) {
+            if wantsLemur { await lemur.observeCamera() }
+        }
         .task(id: session.phase) {
+            if session.phase == .connected, session.selection?.relay != nil {
+                await lemur.run(.background)
+            }
             guard mode == .touchpad || mode.needsRecordingAccess else { return }
             guard session.phase != .idle else { return }
             while !Task.isCancelled {
@@ -164,8 +176,19 @@ struct BridgePanel: View {
     }
 
     private var setup: some View {
-        let options = BridgeSelection(mode: mode, ip: ip, source: source, route: route, typing: typing)
+        let options = BridgeSelection(mode: mode, ip: ip, source: source, route: route, typing: typing,
+                                      relay: wantsLemur ? lemur.endpoint : nil)
         return VStack(alignment: .leading, spacing: 16) {
+            if mode == .camera {
+                Picker("Camera output", selection: $useLemur) {
+                    Text("OBS").tag(false)
+                    Text("LemurCam").tag(true)
+                }
+                .pickerStyle(.segmented).frame(maxWidth: 380, alignment: .leading)
+                if wantsLemur {
+                    GroupBox { LemurCameraPanel(setup: lemur).padding(6) }
+                }
+            }
             Text(scope).fixedSize(horizontal: false, vertical: true)
             if mode == .touchpad && session.pointerReady {
                 HStack {
@@ -210,7 +233,7 @@ struct BridgePanel: View {
                         session.start(options)
                     }
                     .buttonStyle(.borderedProminent)
-                    .disabled(!options.canStart)
+                    .disabled(!options.canStart || (wantsLemur && (lemur.working || !lemur.installed || options.relay == nil)))
                     if needsAccess {
                         Label("Create a QR code and scan it with your phone. Set up Mac access below before you approve the connection.", systemImage: "lock")
                             .font(.callout).foregroundStyle(MacInk.hint).fixedSize(horizontal: false, vertical: true)
@@ -301,10 +324,12 @@ struct BridgePanel: View {
                 switch mode {
                 case .camera:
                     BridgeCameraPanel(feed: session.camera)
-                    HStack {
-                        QCopyButton(text: session.obs, title: String(localized: "Copy OBS URL"))
+                    if session.selection?.relay != nil {
+                        LemurCameraPanel(setup: lemur, live: true, status: session.relayStatus)
+                    } else {
+                        Text(scope).foregroundStyle(MacInk.hint)
                     }
-                    Text(scope).foregroundStyle(MacInk.hint)
+                    QCopyButton(text: session.obs, title: String(localized: "Copy OBS URL"))
                 case .microphone:
                     TimelineView(.periodic(from: .now, by: 0.5)) { timeline in
                         Text(timeline.date.timeIntervalSince(session.receivedAt) < 0.8
