@@ -1476,24 +1476,35 @@ private extension MicrophoneTests {
         }
         play()
         let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4096)!
-        var rendered = 0, measured: MicGainSample?
-        while rendered < 48_000 * 6 {
-            let count = min(4096, 48_000 * 6 - rendered)
-            try require(try engine.renderOffline(AVAudioFrameCount(count), to: out) == .success, "Render failed")
-            rendered += count
-            let reading = chain.drain()
-            if let error = reading?.error { throw QError(verbatim: error) }
-            if let sample = reading?.calibration { measured = sample }
-        }
-        if measured == nil {
-            for _ in 0..<100 {
-                try await Task.sleep(for: .milliseconds(10))
-                let reading = chain.drain()
-                if let error = reading?.error { throw QError(verbatim: error) }
-                if let sample = reading?.calibration { measured = sample; break }
+        let total = 48_000 * 6
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        var rendered = 0, delivered = 0.0
+        var measured: MicGainSample?
+        while rendered < total || measured == nil {
+            // Offline rendering can outrun the asynchronous tap. Bound the lead
+            // while collecting the five-second sample, then render the tail too.
+            let ahead = Double(rendered) / format.sampleRate - delivered
+            if rendered < total && (measured != nil || ahead < 0.5) {
+                let count = AVAudioFrameCount(min(4096, total - rendered))
+                try require(try engine.renderOffline(count, to: out) == .success && out.frameLength == count,
+                            "Incomplete calibration render")
+                rendered += Int(out.frameLength)
+            } else {
+                if ContinuousClock.now >= deadline { break }
+                try await Task.sleep(for: .milliseconds(2))
+            }
+            guard let reading = chain.drain() else { continue }
+            if let error = reading.error { throw QError(verbatim: error) }
+            delivered = max(delivered, reading.seconds)
+            if let sample = reading.calibration {
+                try require(measured == nil, "Calibration delivered twice")
+                measured = sample
             }
         }
-        guard let measured else { throw QError("Calibration tap never completed.") }
+        guard let measured else {
+            throw QError(verbatim: "Calibration tap never completed. \(Int(rate)) Hz, \(channels) ch, " +
+                         "\(rendered) frames rendered, \(delivered) s measured.")
+        }
         // AVAudioMixerNode can use an equal-power fold for dual mono.
         // The meter must follow the actual mono mix before the +12 dB EQ.
         let scale: Float = channels == 2 && measured.peak > 0.036 ? sqrt(2) : 1
