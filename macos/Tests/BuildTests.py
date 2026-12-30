@@ -194,7 +194,7 @@ class BuildTests(unittest.TestCase):
     def test_phone_fixture_uses_matching_bundle(self):
         ui = self.output / "ui"
         ui.mkdir()
-        for name in ("mobile.html", "bridge.cjs", "mac-camera.js", "mac-mirror.js"):
+        for name in ("mobile.html", "bridge.cjs", "mac-rtsp.cjs", "mac-camera.js", "mac-mirror.js"):
             shutil.copyfile(MAC.parent / "ui" / name, ui / name)
         CHECK("BridgeFixtures", self.output)
         (ui / "mac-mirror.js").unlink()

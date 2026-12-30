@@ -17,6 +17,24 @@ enum TrafficTests {
         precondition(!app.includes((456, 502)))
         precondition(!app.includes(nil))
 
+        // Selection is tied to both the process and its owner. Missing source
+        // information must never broaden a one-app limit to the whole Mac.
+        for pid: Int32 in [2, 456, Int32.max] {
+            for uid: uid_t in [0, 501, uid_t.max] {
+                let selected = TrafficBudget(rate: limits.lowerBound, process: pid, uid: uid)!
+                precondition(selected.includes((pid, uid)))
+                precondition(!selected.includes((pid == 2 ? 3 : 2, uid)))
+                precondition(!selected.includes((pid, uid == 0 ? 501 : 0)))
+                precondition(!selected.includes(nil))
+            }
+        }
+        for rate in [limits.lowerBound, limits.upperBound] {
+            let wholeMac = TrafficBudget(rate: rate, process: 0, uid: 501)!
+            precondition(wholeMac.includes(nil))
+            precondition(wholeMac.includes((456, 501)))
+            precondition(wholeMac.includes((456, 502)))
+        }
+
         // 8 simultaneous TCP flows sharing a 1 Mbit/s budget. No per-flow burst.
         var aggregate = TrafficBudget(rate: 125_000, process: 0, uid: 501)!
         precondition(aggregate.includes((789, 502)) && aggregate.includes(nil))
@@ -48,6 +66,22 @@ enum TrafficTests {
         var fresh = TrafficBudget(rate: limits.upperBound, process: 0, uid: 501)!
         let tiny = fresh.reserve(bytes: 1, datagram: false, now: 0)!
         precondition(tiny.wait > 0 && tiny.wait < 0.001)
+
+        // A rejected or empty request must leave the shared schedule intact.
+        // The seven-second ceiling is exclusive, including on an idle budget.
+        var ceiling = TrafficBudget(rate: 12_500, process: 456, uid: 501)!
+        for size in [-1, 0, 87_500, Int.max] {
+            precondition(ceiling.reserve(bytes: size, datagram: true, now: 0) == nil)
+        }
+        precondition(ceiling.reserve(bytes: 12_500, datagram: true, now: 0)
+                     == TrafficBudget.Grant(bytes: 12_500, wait: 1))
+        precondition(ceiling.reserve(bytes: 75_000, datagram: true, now: 0) == nil)
+        precondition(ceiling.reserve(bytes: 12_500, datagram: true, now: 0)
+                     == TrafficBudget.Grant(bytes: 12_500, wait: 2))
+        precondition(ceiling.reserve(bytes: 12_500, datagram: true, now: 10)
+                     == TrafficBudget.Grant(bytes: 12_500, wait: 1))
+        let slice = ceiling.reserve(bytes: 32_768, datagram: false, now: 11)!
+        precondition(slice.bytes == 256 && abs(slice.wait - 256.0 / 12_500) < 0.000_001)
         print("PASS: traffic scope, aggregate 1 Mbit/s across 8 simulated flows, reset, idle, UDP and overload")
     }
 }

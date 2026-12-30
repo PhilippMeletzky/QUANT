@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 struct MicPanel: View {
     let id: String
     @StateObject private var studio: MicController
+    @State private var openingInstaller = false
 
     init(id: String) {
         self.id = id
@@ -53,6 +54,11 @@ struct MicPanel: View {
         }
         .activeWork(.exporting, when: studio.activity == .exporting)
         .task { await studio.refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            if id == "voice", !studio.useFile, studio.activity == .idle {
+                Task { await studio.refresh() }
+            }
+        }
         .onChange(of: studio.tuning) { _, _ in studio.apply() }
         .onReceive(NotificationCenter.default.publisher(for: QSession.windowClosed)) { _ in studio.stop() }
         .onDisappear { studio.stop() }
@@ -236,10 +242,7 @@ struct MicPanel: View {
                     }
                     Text("Select \(target.name) as the microphone in Discord, Zoom or OBS. Leaving this panel stops sharing.")
                         .font(.callout).fixedSize(horizontal: false, vertical: true)
-                } else if studio.virtualDevices.isEmpty {
-                    Text("Install the optional QUANT Microphone driver or a virtual cable such as BlackHole 2ch. Set it to 48 kHz in Audio MIDI Setup, then refresh devices.")
-                        .font(.callout).foregroundStyle(MacInk.hint).fixedSize(horizontal: false, vertical: true)
-                } else {
+                } else if !studio.virtualDevices.isEmpty {
                     HStack {
                         Picker("Device", selection: $studio.virtualUID) {
                             Text("Choose a virtual cable").tag("")
@@ -254,9 +257,57 @@ struct MicPanel: View {
                         : String(localized: "Stop input before starting the virtual microphone."))
                         .font(.callout).foregroundStyle(MacInk.hint).fixedSize(horizontal: false, vertical: true)
                 }
+                if studio.sending == nil {
+                    if studio.virtualDevices.isEmpty {
+                        driverSetup
+                    } else if studio.driverStatus != .manual {
+                        DisclosureGroup("QUANT Microphone setup") { driverSetup.padding(.top, 4) }
+                    }
+                }
             }
             .padding(8)
         }
+    }
+
+    private var driverSetup: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            switch studio.driverStatus {
+            case .offered:
+                Text("Optional local test driver for all users. The unsigned installer requires administrator approval. Restart your Mac after installation.")
+                Button("Open microphone installer…", systemImage: "shippingbox") {
+                    Task { await openInstaller() }
+                }.buttonStyle(.borderedProminent).disabled(openingInstaller || studio.activity != .idle)
+            case .installed:
+                if studio.virtualDevices.contains(where: { $0.uid == MicVirtualDevice.quantUID }) {
+                    Text("QUANT Microphone is available. Select it in the receiving app and choose Start sending here.")
+                } else {
+                    Text("The driver is installed but the device is unavailable. Restart your Mac, then refresh devices.")
+                }
+                DisclosureGroup("Remove the driver") {
+                    Text("Quit audio apps. Move only QUANTMicrophone.driver to the Trash in Finder, then restart your Mac.")
+                    Button("Show driver in Finder", systemImage: "folder") {
+                        NSWorkspace.shared.activateFileViewerSelecting([MicInstaller.driver])
+                    }.disabled(studio.activity != .idle)
+                }
+            case .conflict:
+                Text("The microphone driver location is occupied or inaccessible. No changes were made.")
+            case .manual:
+                Text("Install the optional QUANT Microphone driver or a virtual cable such as BlackHole 2ch. Set it to 48 kHz in Audio MIDI Setup, then refresh devices.")
+            }
+        }
+        .font(.callout).fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @MainActor private func openInstaller() async {
+        guard !openingInstaller, studio.activity == .idle else { return }
+        openingInstaller = true
+        defer { openingInstaller = false }
+        do {
+            let package = try MicInstaller().verifiedPackage()
+            let installer = URL(fileURLWithPath: "/System/Library/CoreServices/Installer.app")
+            _ = try await NSWorkspace.shared.open([package], withApplicationAt: installer, configuration: .init())
+        } catch { studio.error = error.localizedDescription }
     }
 
     private var inputHint: String {

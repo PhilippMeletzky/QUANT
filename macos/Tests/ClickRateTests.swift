@@ -77,6 +77,67 @@ enum ClickRateTests {
         for flag: CGEventFlags in [.maskShift, .maskControl, .maskCommand, .maskAlternate, .maskSecondaryFn] {
             precondition(!ClickKey.canSend(secure: false, flags: flag, active: true, frontmost: true))
         }
+        selectedKeys()
+    }
+
+    static func selectedKeys() {
+        // Build local NSEvents only. They are never posted or delivered to an app.
+        func event(_ code: Int, _ text: String, type: NSEvent.EventType = .keyDown,
+                   flags: NSEvent.ModifierFlags = []) -> NSEvent {
+            NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags, timestamp: 0,
+                             windowNumber: 0, context: nil, characters: text, charactersIgnoringModifiers: text,
+                             isARepeat: false, keyCode: CGKeyCode(code))!
+        }
+        let letters = [kVK_ANSI_A, kVK_ANSI_B, kVK_ANSI_C, kVK_ANSI_D, kVK_ANSI_E, kVK_ANSI_F,
+                       kVK_ANSI_G, kVK_ANSI_H, kVK_ANSI_I, kVK_ANSI_J, kVK_ANSI_K, kVK_ANSI_L,
+                       kVK_ANSI_M, kVK_ANSI_N, kVK_ANSI_O, kVK_ANSI_P, kVK_ANSI_Q, kVK_ANSI_R,
+                       kVK_ANSI_S, kVK_ANSI_T, kVK_ANSI_U, kVK_ANSI_V, kVK_ANSI_W, kVK_ANSI_X,
+                       kVK_ANSI_Y, kVK_ANSI_Z]
+        let digits = [kVK_ANSI_0, kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4,
+                      kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9]
+        let keypad = [kVK_ANSI_Keypad0, kVK_ANSI_Keypad1, kVK_ANSI_Keypad2, kVK_ANSI_Keypad3,
+                      kVK_ANSI_Keypad4, kVK_ANSI_Keypad5, kVK_ANSI_Keypad6, kVK_ANSI_Keypad7,
+                      kVK_ANSI_Keypad8, kVK_ANSI_Keypad9]
+        let alphabet = Array(zip(letters, "abcdefghijklmnopqrstuvwxyz".map { String($0) }))
+        let numbers = Array(zip(digits, "0123456789".map { String($0) }))
+        for (code, text) in alphabet + numbers {
+            let key = ClickKey(event: event(code, text))!
+            precondition(key.id == code && key.title == text.uppercased())
+            precondition(ClickKey(event: event(code, text, type: .keyUp)) == nil)
+            let pair = key.events()!
+            precondition(pair.down.type == .keyDown && pair.up.type == .keyUp)
+            for item in [pair.down, pair.up] {
+                precondition(item.getIntegerValueField(.keyboardEventKeycode) == Int64(code))
+                precondition(item.flags.isEmpty)
+                guard let local = NSEvent(cgEvent: item) else { preconditionFailure("Could not convert test key") }
+                precondition(local.keyCode == key.id)
+            }
+        }
+        for (code, text) in zip(keypad, "0123456789".map { String($0) }) {
+            let key = ClickKey(event: event(code, text, flags: .numericPad))!
+            let pair = key.events()!
+            precondition(key.id == code && pair.down.flags.contains(.maskNumericPad) && pair.up.flags.contains(.maskNumericPad))
+            precondition(pair.down.getIntegerValueField(.keyboardEventKeycode) == Int64(code))
+        }
+        let fnKeys: Set<CGKeyCode> = [CGKeyCode(kVK_LeftArrow), CGKeyCode(kVK_RightArrow),
+                                     CGKeyCode(kVK_UpArrow), CGKeyCode(kVK_DownArrow)]
+        let navigation: Set<CGKeyCode> = [CGKeyCode(kVK_Home), CGKeyCode(kVK_End), CGKeyCode(kVK_PageUp),
+                                         CGKeyCode(kVK_PageDown), CGKeyCode(kVK_ForwardDelete)]
+        let functions = Set(ClickKey.functions.map(\.id))
+        for key in ClickKey.special + ClickKey.functions {
+            let pair = key.events()!
+            for item in [pair.down, pair.up] {
+                precondition(item.getIntegerValueField(.keyboardEventKeycode) == Int64(key.id))
+                precondition(item.flags.contains(.maskNumericPad) == (fnKeys.contains(key.id) || key.id == kVK_ANSI_KeypadEnter))
+                precondition(item.flags.contains(.maskSecondaryFn) == (fnKeys.contains(key.id) || navigation.contains(key.id) || functions.contains(key.id)))
+            }
+        }
+        for key in ClickKey.modifiers {
+            let pair = key.events()!
+            precondition(pair.down.getIntegerValueField(.keyboardEventKeycode) == Int64(key.id))
+            precondition(pair.up.getIntegerValueField(.keyboardEventKeycode) == Int64(key.id))
+            precondition(pair.down.type == .flagsChanged && pair.up.type == .flagsChanged && pair.up.flags.isEmpty)
+        }
     }
 
     static func buttons() {
@@ -97,6 +158,9 @@ enum ClickRateTests {
                 precondition(event.getIntegerValueField(.mouseEventButtonNumber) == number)
                 precondition(event.getIntegerValueField(.mouseEventClickState) == 1)
                 precondition(event.location == point && event.flags.isEmpty)
+                // A local AppKit receiver must see the selected button as well.
+                guard let local = NSEvent(cgEvent: event) else { preconditionFailure("Could not convert test event") }
+                precondition(local.buttonNumber == Int(number) && local.clickCount == 1)
             }
         }
     }

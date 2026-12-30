@@ -30,6 +30,7 @@ final class MicController: ObservableObject {
     @Published var device: AudioDeviceID = 0 {
         didSet { if device != oldValue { suggestedGain = nil } }
     }
+    @Published private(set) var driverStatus: MicInstaller.Status = .manual
     @Published var virtualDevices: [MicVirtualDevice] = []
     @Published var virtualUID = ""
     @Published private(set) var sending: MicVirtualDevice?
@@ -108,6 +109,7 @@ final class MicController: ObservableObject {
         let inputs = await live.devices()
         let outputs = id == "voice" ? await live.virtualDevices() : []
         guard activity == .idle else { return }
+        if id == "voice" { driverStatus = MicInstaller().status }
         virtualDevices = outputs
         if selectedVirtual == nil {
             // Third-party cables always require an explicit choice.

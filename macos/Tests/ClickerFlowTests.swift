@@ -29,7 +29,9 @@ enum ClickerFlowTests {
         try await activation()
         try await demo()
         try await editedSequence()
-        print("clicker: app exclusions, focus handoff and timeout, demo timing and cancellation, edited sequence and window lock passed.")
+        try await waitChecks()
+        try await sequenceChecks()
+        print("clicker: app exclusions, focus, timing, cancellation, target identity and sequence checks passed.")
     }
 
     @MainActor static func activation() async throws {
@@ -116,5 +118,98 @@ enum ClickerFlowTests {
             preconditionFailure("A replacement window received a press.")
         } catch is QError {}
         precondition(presses == 1)
+    }
+
+    @MainActor static func waitChecks() async throws {
+        for duration in SystemClickPlan.intervals {
+            let start = ContinuousClock.now
+            var instant = start, validations = 0
+            try await SystemClickPlan.wait(milliseconds: duration, now: { instant }, sleep: { deadline in
+                precondition(deadline > instant && deadline - instant <= .milliseconds(80))
+                instant = deadline
+            }, validate: { validations += 1 })
+            precondition(instant - start == .milliseconds(duration))
+            precondition(validations == (duration + 79) / 80)
+        }
+
+        // A stalled machine must not continue a sequence after a long sleep.
+        var instant = ContinuousClock.now
+        do {
+            try await SystemClickPlan.wait(milliseconds: 500, now: { instant }, sleep: { deadline in
+                instant = deadline + .seconds(2)
+            }, validate: {})
+            preconditionFailure("An unexpected delay was accepted.")
+        } catch is QError {}
+
+        enum Stop: Error { case requested }
+        instant = .now
+        var sleeps = 0
+        do {
+            try await SystemClickPlan.wait(milliseconds: 2000, now: { instant }, sleep: { deadline in
+                sleeps += 1
+                instant = deadline
+            }, validate: { throw Stop.requested })
+            preconditionFailure("A stopped wait continued.")
+        } catch Stop.requested {}
+        precondition(sleeps == 1)
+    }
+
+    @MainActor static func sequenceChecks() async throws {
+        typealias Target = SystemClickTarget<NSObject>
+        let window = NSObject(), firstButton = NSObject(), secondButton = NSObject()
+        func target(_ x: CGFloat, _ button: NSObject, window: NSObject, pid: pid_t = 18,
+                    number: Int = 3, label: String = "Button") -> Target {
+            Target(point: CGPoint(x: x, y: 1), windowNumber: number, pid: pid,
+                   appName: "Demo", label: label, window: window, button: button)
+        }
+        let first = target(1, firstButton, window: window)
+        let second = target(2, secondButton, window: window)
+        let plan = try SystemClickPlan(buttons: 2, cycles: 2, intervalMS: 500)
+        var reads = [CGFloat](), presses = [CGFloat](), steps = [Int](), pauses = [Int](), validations = 0
+        try await plan.execute([first, second], pause: { pauses.append($0) }, read: { point in
+            reads.append(point.x)
+            return point.x == 1 ? first : second
+        }, validate: { validations += 1 }, update: { steps.append($0) }, press: { presses.append($0.point.x) })
+        precondition(reads == [1, 2, 1, 2] && presses == reads)
+        precondition(steps == [1, 2, 3, 4] && pauses == [500, 500, 500] && validations == 8)
+
+        let changes = [target(3, firstButton, window: window), target(1, NSObject(), window: window),
+                       target(1, firstButton, window: window, label: "Changed"),
+                       target(1, firstButton, window: window, pid: 19),
+                       target(1, firstButton, window: window, number: 4),
+                       target(1, firstButton, window: NSObject())]
+        let single = try SystemClickPlan(buttons: 1, cycles: 1, intervalMS: 500)
+        for changed in changes {
+            do {
+                try await single.execute([first], pause: { _ in }, read: { _ in changed }, validate: {},
+                                         update: { _ in preconditionFailure("Updated a changed target") },
+                                         press: { _ in preconditionFailure("Pressed a changed target") })
+                preconditionFailure("A changed target was accepted.")
+            } catch is QError {}
+        }
+
+        // Cancellation while a lookup is in flight must prevent the press,
+        // even if the lookup itself returns a valid target.
+        let cancelled = Task { @MainActor in
+            do {
+                try await single.execute([first], pause: { _ in }, read: { _ in
+                    withUnsafeCurrentTask { $0?.cancel() }
+                    return first
+                }, validate: {}, update: { _ in preconditionFailure("Updated after Stop") },
+                                         press: { _ in preconditionFailure("Pressed after Stop") })
+                preconditionFailure("Cancellation was ignored.")
+            } catch is CancellationError {}
+        }
+        try await cancelled.value
+
+        var instant = ContinuousClock.now
+        do {
+            try await single.execute([first], pause: { _ in }, read: { _ in
+                instant += .seconds(1)
+                return first
+            }, validate: {}, now: { instant }, update: { _ in preconditionFailure("Updated after timeout") },
+                                    press: { _ in preconditionFailure("Pressed after timeout") })
+            preconditionFailure("A late lookup was accepted.")
+        } catch is QError {}
     }
 }

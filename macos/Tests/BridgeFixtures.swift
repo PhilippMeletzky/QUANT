@@ -319,6 +319,24 @@ struct BridgeFixtures {
         func parse(_ json: String, _ mode: BridgeMode = .camera) -> BridgeEvent? {
             BridgeProtocol.event(Data(json.utf8), mode: mode, ip: ip)
         }
+        guard case .relay(.playing)? = parse(#"{"relay":"playing"}"#),
+              case .relayJPEG(2)? = parse(#"{"relayJPEG":2}"#),
+              parse(#"{"relay":"other"}"#) == nil,
+              parse(#"{"relay":"playing"}"#, .speaker) == nil else { fatalError("RTSP relay events") }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let saved = try BridgeCameraRelay.load(in: directory)
+        let same = try BridgeCameraRelay.load(in: directory)
+        let replacement = try BridgeCameraRelay.load(renew: true, in: directory)
+        precondition(saved == same && saved.token != replacement.token)
+        precondition(URL(string: saved.url)?.host == "127.0.0.1" && saved.token.count == 48)
+        precondition(BridgeSelection(mode: .speaker, ip: ip, route: 0, typing: false, relay: saved).relay == nil)
+        let file = directory.appendingPathComponent("LemurCam.json")
+        try Data("invalid".utf8).write(to: file)
+        precondition((try? BridgeCameraRelay.load(in: directory)) == nil)
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.createSymbolicLink(at: file, withDestinationURL: directory)
+        precondition((try? BridgeCameraRelay.load(in: directory)) == nil)
         guard case .mirror(8, .full)? = parse(#"{"mirror":8}"#, .mirror),
               case .mirrorPaused? = parse(#"{"mirrorPaused":true}"#, .mirror),
               parse(#"{"mirrorPaused":true}"#, .speaker) == nil,

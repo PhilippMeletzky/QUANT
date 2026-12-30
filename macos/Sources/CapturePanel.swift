@@ -314,7 +314,7 @@ struct CapturePanel: View {
             if replay {
                 Button("Stop") { capture.stop() }
                 Button(capture.saving ? "Saving…" : "Save clip") { capture.saveClip() }
-                    .buttonStyle(.borderedProminent).disabled(capture.saving || capture.buffered == 0)
+                    .buttonStyle(.borderedProminent).disabled(!capture.canSaveClip)
             } else {
                 Button("Stop and save") { capture.stop() }.buttonStyle(.borderedProminent)
             }
@@ -339,6 +339,7 @@ final class CaptureController: NSObject, ObservableObject, NSMenuDelegate {
     @Published private(set) var continuity = CaptureContinuity()
     var replay: Bool { continuity.replay }
     var keepsBuffering: Bool { continuity.keepsRunning(in: phase) }
+    var canSaveClip: Bool { continuity.canSave(in: phase, buffered: buffered, saving: saving) }
     var shortcutAvailable: Bool { shortcut != nil }
     var requestedShortcut: String? { settings.saveKey.chord }
     var openWindow: ((Bool) -> Void)?
@@ -428,10 +429,10 @@ final class CaptureController: NSObject, ObservableObject, NSMenuDelegate {
         }
         if replay {
             add(String(localized: "Save clip"), #selector(saveFromMenu),
-                enabled: phase == .running && !saving && buffered > 0)
+                enabled: canSaveClip)
         }
         add(replay ? String(localized: "Stop") : String(localized: "Stop and save"),
-            #selector(stopFromMenu), enabled: phase != .idle && phase != .stopping)
+            #selector(stopFromMenu), enabled: continuity.canStop(in: phase))
         menu.addItem(.separator())
         add(String(localized: "Open QUANT"), #selector(openFromMenu))
         if saved != nil {
@@ -466,13 +467,13 @@ final class CaptureController: NSObject, ObservableObject, NSMenuDelegate {
         if keepsBuffering {
             closedForBackground = true
             NotificationCenter.default.post(name: QSession.windowClosed, object: nil)
-        } else {
+        } else if continuity.stopsWhenLeaving(in: phase) {
             stop()
         }
     }
 
     func leavePanel(replay: Bool) {
-        guard self.replay == replay, !keepsBuffering else { return }
+        guard self.replay == replay, continuity.stopsWhenLeaving(in: phase) else { return }
         stop()
     }
 
@@ -602,7 +603,7 @@ final class CaptureController: NSObject, ObservableObject, NSMenuDelegate {
     }
 
     func saveClip() {
-        guard phase == .running, let buffer, !saving, buffered > 0 else { return }
+        guard canSaveClip, let buffer else { return }
         saving = true
         message = nil
         saveTask = Task {
@@ -631,7 +632,7 @@ final class CaptureController: NSObject, ObservableObject, NSMenuDelegate {
     }
 
     func stop() {
-        guard phase != .idle, phase != .stopping else { return }
+        guard continuity.canStop(in: phase) else { return }
         let starting = phase == .starting
         lifetime.end()
         movie?.markStopped()

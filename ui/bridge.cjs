@@ -25,6 +25,24 @@ function speakerReport(res,body){
 }
 const watchers=new Set();
 let obsGeneration=0;
+// Optional macOS-only output. Only a paired, explicitly approved camera
+// starts this loopback listener. Other platforms don't ship the module.
+let relay,relayPlaying=false,relayJPEG=0,relayGeneration=0;
+function resetRelay(){
+  if(relayJPEG){relayJPEG=0;send({relayJPEG:0})}
+  relay?.reset()
+}
+function startRelay(){
+  if(relay||!config.lemur||!config.binaryPreview||config.mode!=='wificam')return;
+  try{
+    const {port,token}=config.lemur;
+    relay=require('./mac-rtsp.cjs').createRelay({port,token,onState(state){
+      relayPlaying=state==='playing';
+      if(!relayPlaying&&relayJPEG)resetRelay();
+      send({relay:state})
+    }})
+  }catch{send({relay:'error'})}
+}
 let latest=0,fps=0,lastPreview=-Infinity;
 const arrivals=[];
 let jpegReason='';
@@ -63,6 +81,9 @@ function publishOBS(image){
 }
 function publish(image){
   if(videoLive||waitingVideo.size)resetVideo();
+  // Only encode when a local viewer is consuming JPEG fallback. Sequence
+  // numbers prevent late replies from crossing Clear or a camera switch.
+  if(relayPlaying&&!relayJPEG){relayJPEG=++relayGeneration;send({relayJPEG})}
   publishOBS(image);
   countArrival();
   const now=performance.now();
@@ -77,6 +98,7 @@ let videoLive=false,videoFailed=false,videoSession=0;
 const waitingVideo=new Map(),snapshots=new Set();
 function resetVideo(discardThrough=latest){
   videoLive=videoFailed=false;
+  resetRelay();
   for(const finish of snapshots)finish(null);
   // A new camera can already have an out-of-order delta in flight when
   // the previous camera's delayed clear finally arrives.
@@ -132,6 +154,7 @@ function acceptVideo(req,res,bytes){
   if(process.stdout.writableLength>1048576)return reply(res,429);
   // Keep OBS connected. A later delta may already be waiting for this key.
   if(reset)resetVideo(seq-1);
+  else if(relayJPEG)resetRelay();
   if(!videoLive){
     jpegReason='';videoLive=true;frame=pendingPreview=null;
     videoSession=(videoSession+1)>>>0;
@@ -139,6 +162,7 @@ function acceptVideo(req,res,bytes){
   }
   latest=seq;
   for(const {kind,data} of units){
+    if(relayPlaying)relay.push(data);
     countArrival();
     const header=Buffer.allocUnsafe(9);
     header.writeUInt32BE(data.length);
@@ -454,7 +478,13 @@ function start(){
 lines.on('line',line=>{
   const msg=JSON.parse(line);
   if(!config){config=msg;start();return}
-  if(client&&msg.allow===code){approved=true;last=Date.now();send({ready:true})}
+  if(client&&msg.allow===code){approved=true;last=Date.now();send({ready:true});startRelay()}
+  if(approved&&relayPlaying&&relayJPEG&&typeof msg.relayVideo==='string'&&
+     msg.relayVideo.startsWith(relayJPEG+':')){
+    const payload=msg.relayVideo.slice(msg.relayVideo.indexOf(':')+1);
+    if(payload)relay.push(Buffer.from(payload,'base64'));
+    else send({relay:'unsupported'})
+  }
   if(approved&&videoLive&&msg.videoError===String(videoSession))videoFailed=true;
   const picture=msg.obsFrame??msg.obsSnapshot;
   if(approved&&videoLive&&typeof picture==='string'&&picture.startsWith(videoSession+':')){

@@ -1,4 +1,5 @@
 import Darwin
+import CryptoKit
 import AppKit
 import Foundation
 import AVFoundation
@@ -328,6 +329,53 @@ enum MicrophoneTests {
         print("PASS optional speech copy, length, cancellation, private output and unchanged original")
     }
 
+    // No installation. Treat a scratch directory as both Resources and the mock HAL parent.
+    static func checkInstaller(in dir: URL) throws {
+        let fm = FileManager.default
+        let driver = dir.appendingPathComponent("QUANTMicrophone.driver")
+        let package = dir.appendingPathComponent("QUANTMicrophone.pkg")
+        let payload = Data("local test package".utf8)
+        let digest = SHA256.hash(data: payload).map { String(format: "%02x", $0) }.joined()
+        let manual = MicInstaller(driver: driver, resources: dir, digest: nil)
+        let installer = MicInstaller(driver: driver, resources: dir, digest: digest)
+        func denied(_ candidate: MicInstaller, _ reason: String) throws {
+            try require((try? candidate.verifiedPackage()) == nil, reason)
+        }
+
+        try require(manual.status == .manual && installer.status == .offered, "Unexpected setup mode")
+        try denied(installer, "Missing package")
+        try payload.write(to: package)
+        try denied(manual, "Package without a pinned digest")
+        try require(try installer.verifiedPackage() == package, "Wrong installer URL")
+        try Data("changed".utf8).write(to: package)
+        try denied(installer, "Modified package")
+        let duplicate = dir.appendingPathComponent("copy.pkg")
+        try payload.write(to: duplicate)
+        try fm.removeItem(at: package)
+        try fm.createSymbolicLink(at: package, withDestinationURL: duplicate)
+        try denied(installer, "Linked package")
+        try fm.removeItem(at: package)
+        try fm.moveItem(at: duplicate, to: package)
+
+        try fm.createSymbolicLink(at: driver, withDestinationURL: dir.appendingPathComponent("missing"))
+        try require(installer.status == .conflict, "Dangling driver link")
+        try fm.removeItem(at: driver)
+        let contents = driver.appendingPathComponent("Contents")
+        try fm.createDirectory(at: contents, withIntermediateDirectories: true)
+        let info = contents.appendingPathComponent("Info.plist")
+        func writeID(_ identifier: String) throws {
+            try PropertyListSerialization.data(fromPropertyList: ["CFBundleIdentifier": identifier],
+                                               format: .binary, options: 0).write(to: info)
+        }
+        try writeID("example.other.driver")
+        try require(installer.status == .conflict, "Unrelated driver")
+        try denied(installer, "Overwriting an unrelated driver")
+        try writeID("org.quant-community.mac.virtual-mic.driver")
+        try require(installer.status == .installed && manual.status == .installed, "Installed driver")
+        try denied(installer, "Reinstalling over an existing driver")
+        print("PASS microphone setup without privileges, missing/modified payload, links and occupied destinations")
+    }
+
     static func run() async throws {
         let args = CommandLine.arguments
         try require(args.count == 2 || (args.count == 3 && args[1] == "-outputDirectory"), "Pass a scratch directory.")
@@ -342,6 +390,7 @@ enum MicrophoneTests {
         try await testMemoryPreview(dir: dir)
         try storageSafety(in: dir)
         try checkMutedMonitor(at: url("monitor"))
+        try checkInstaller(in: dir)
         try await checkVirtualMicrophone(at: url("virtual"))
         try await testLiveControls(destination: url("live-controls"))
         try await testLiveVoice(rate: 48_000, channels: 1, initialPitch: 0, destination: url("voice-mono"))

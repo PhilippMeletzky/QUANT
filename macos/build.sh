@@ -22,6 +22,11 @@ if [[ -z "${DEVELOPER_DIR:-}" && -d /Applications/Xcode.app/Contents/Developer ]
     export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 fi
 
+if [[ "${QUANT_MIC_INSTALLER:-0}" == 1 && "${QUANT_SIGN_IDENTITY:--}" != "-" ]]; then
+    echo "The unsigned microphone test package is only for local, ad hoc builds." >&2
+    exit 1
+fi
+
 # Check installed targets before building. Use CARGO_NET_OFFLINE=true with a prepared cache.
 export RUSTUP_AUTO_INSTALL=0
 source macos/engine-env.sh
@@ -50,8 +55,13 @@ cp macos/Info.plist "$app/Contents/"
 if [[ "${QUANT_EXPERIMENTAL_LIMITER:-0}" == 1 ]]; then
     plutil -insert QUANTExperimentalLimiter -bool YES "$app/Contents/Info.plist"
 fi
+if [[ "${QUANT_MIC_INSTALLER:-0}" == 1 ]]; then
+    macos/VirtualMic/package.sh "$resources"
+    digest="$(shasum -a 256 "$resources/QUANTMicrophone.pkg" | awk '{print $1}')"
+    plutil -insert QUANTMicPackageSHA256 -string "$digest" "$app/Contents/Info.plist"
+fi
 plutil -lint "$app/Contents/Info.plist"
-cp ui/{en.json,converter.json,symbols.json,icons.json,mark.png,mobile.html,bridge.cjs,mac-camera.js,mac-mirror.js} "$resources/ui/"
+cp ui/{en.json,converter.json,symbols.json,icons.json,mark.png,mobile.html,bridge.cjs,mac-rtsp.cjs,mac-camera.js,mac-mirror.js} "$resources/ui/"
 for localization in macos/Resources/*.lproj; do
     plutil -lint "$localization"/*.strings
     cp -R "$localization" "$resources/"

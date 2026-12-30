@@ -46,6 +46,18 @@ struct CaptureContinuity {
     func keepsRunning(in phase: CapturePhase) -> Bool {
         replay && optedIn && phase == .running
     }
+
+    func canStop(in phase: CapturePhase) -> Bool {
+        phase != .idle && phase != .stopping
+    }
+
+    func stopsWhenLeaving(in phase: CapturePhase) -> Bool {
+        canStop(in: phase) && !keepsRunning(in: phase)
+    }
+
+    func canSave(in phase: CapturePhase, buffered: Int, saving: Bool) -> Bool {
+        replay && phase == .running && buffered > 0 && !saving
+    }
 }
 
 struct CaptureSettings {

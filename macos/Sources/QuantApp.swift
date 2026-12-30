@@ -63,7 +63,7 @@ struct QuantMacApp: App {
                               FileManager.default.fileExists(atPath: resources.appendingPathComponent($0).path)
                           }) else { throw QError("Missing language resources.") }
                     guard let ui = Bundle.main.resourceURL?.appendingPathComponent("ui"),
-                          ["mark.png", "mobile.html", "bridge.cjs", "mac-camera.js", "mac-mirror.js"].allSatisfy({ FileManager.default.fileExists(atPath: ui.appendingPathComponent($0).path) })
+                          ["mark.png", "mobile.html", "bridge.cjs", "mac-rtsp.cjs", "mac-camera.js", "mac-mirror.js"].allSatisfy({ FileManager.default.fileExists(atPath: ui.appendingPathComponent($0).path) })
                     else { throw QError("Missing UI resources.") }
                 }
                 exit(0)

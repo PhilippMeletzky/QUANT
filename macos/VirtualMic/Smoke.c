@@ -77,6 +77,27 @@ static void inspect(void) {
     AudioObjectPropertyAddress rate = {kAudioDevicePropertyNominalSampleRate, Global, 0};
     assert((*ref)->GetPropertyData(ref, device, 0, &rate, 0, NULL, sizeof(n), &n, &mapped)
            == kAudioHardwareBadPropertySizeError);
+
+    AudioObjectPropertyAddress owned = {kAudioObjectPropertyOwnedObjects, Global, 0};
+    AudioClassID filter = kAudioStreamClassID;
+    AudioObjectID streams[2] = {0};
+    assert(!(*ref)->GetPropertyDataSize(ref, device, 0, &owned, sizeof(filter), &filter, &n));
+    assert(n == sizeof(streams));
+    assert(!(*ref)->GetPropertyData(ref, device, 0, &owned, sizeof(filter), &filter,
+                                    sizeof(streams), &n, streams));
+    assert(n == sizeof(streams) && streams[0] == input && streams[1] == output);
+    assert(!(*ref)->GetPropertyDataSize(ref, kAudioObjectPlugInObject, 0, &owned,
+                                      sizeof(filter), &filter, &n) && n == 0);
+    assert((*ref)->GetPropertyDataSize(ref, device, 0, &owned, 1, &filter, &n)
+           == kAudioHardwareBadPropertySizeError);
+    AudioObjectPropertyAddress invalid = {kAudioStreamPropertyIsActive, In, 0};
+    assert(!(*ref)->HasProperty(ref, input, 0, &invalid));
+    invalid.mScope = Global;
+    Boolean writable = true;
+    assert(!(*ref)->IsPropertySettable(ref, input, 0, &invalid, &writable) && writable);
+    UInt32 enabled = 1;
+    assert((*ref)->SetPropertyData(ref, input, 0, &invalid, 0, NULL, 1, &enabled)
+           == kAudioHardwareBadPropertySizeError);
 }
 
 static void io(UInt32 op, AudioTimeStamp time, float *buffer, UInt32 count) {
@@ -97,6 +118,15 @@ static void expect(AudioTimeStamp stamp, const float *expected) {
     float buffer[Frames * 2];
     memset(buffer, 0xff, sizeof(buffer));
     io(Read, stamp, buffer, Frames);
+    if (memcmp(buffer, expected, sizeof(buffer))) {
+        for (int i = 0; i < Frames * 2; ++i) {
+            if (buffer[i] != expected[i]) {
+                fprintf(stderr, "Loopback mismatch at sample time %.0f, channel sample %d: %g != %g\n",
+                        stamp.mSampleTime, i, buffer[i], expected[i]);
+                break;
+            }
+        }
+    }
     assert(!memcmp(buffer, expected, sizeof(buffer)));
 }
 
@@ -186,7 +216,7 @@ static void exercise(void) {
     expect(here, zero);
     io(Write, here, tone, Frames);
     assert(!(*ref)->RemoveDeviceClient(ref, device, &client));
-    expect(here, zero);
+    expect(here, tone);  // This client had already stopped.
     io(Write, here, tone, Frames);
     assert(!(*ref)->StopIO(ref, device, 43));
     assert(!(*ref)->StartIO(ref, device, 43));
@@ -196,6 +226,45 @@ static void exercise(void) {
     assert(!(*ref)->StopIO(ref, device, 43));
     assert(!(*ref)->RemoveDeviceClient(ref, device, &receiver));
     assert(!number(device, Global, kAudioDevicePropertyDeviceIsRunning) && changes == 6);
+}
+
+static void lifecycleEdges(void) {
+    AudioServerPlugInClientInfo a = {.mClientID = 90, .mBundleID = CFSTR("test.sender")};
+    AudioServerPlugInClientInfo b = {.mClientID = 91};
+    AudioServerPlugInClientInfo idle = {.mClientID = 92};
+    AudioServerPlugInClientInfo unknown = {.mClientID = 12345};
+    assert((*ref)->StartIO(ref, device, a.mClientID) == kAudioHardwareIllegalOperationError);
+    assert(!(*ref)->AddDeviceClient(ref, device, &a));
+    assert((*ref)->AddDeviceClient(ref, device, &a) == kAudioHardwareIllegalOperationError);
+    assert(!(*ref)->AddDeviceClient(ref, device, &b));
+    assert(!(*ref)->AddDeviceClient(ref, device, &idle));
+    assert((*ref)->StopIO(ref, device, a.mClientID) == kAudioHardwareNotRunningError);
+    assert(!(*ref)->StartIO(ref, device, a.mClientID));
+    assert(!(*ref)->StartIO(ref, device, a.mClientID));
+    assert(!(*ref)->StartIO(ref, device, b.mClientID));
+    assert((*ref)->StopIO(ref, device, idle.mClientID) == kAudioHardwareNotRunningError);
+    assert((*ref)->StopIO(ref, device, 12345) == kAudioHardwareIllegalOperationError);
+    assert((*ref)->RemoveDeviceClient(ref, device, &unknown) == kAudioHardwareIllegalOperationError);
+
+    float tone[2 * Frames], zero[2 * Frames] = {0};
+    for (int i = 0; i < Frames; ++i) {
+        tone[2 * i] = 0.5f;
+        tone[2 * i + 1] = -0.25f;
+    }
+    io(Write, sample(-128), tone, Frames);  // Cross the zero frame.
+    expect(sample(-128), tone);
+    assert(!(*ref)->RemoveDeviceClient(ref, device, &idle));
+    expect(sample(-128), tone);  // Removing an idle client does not discard the mix.
+    assert(!(*ref)->RemoveDeviceClient(ref, device, &b));
+    expect(sample(-128), zero);
+    assert(number(device, Global, kAudioDevicePropertyDeviceIsRunning));
+    assert(!(*ref)->StopIO(ref, device, a.mClientID));
+    assert(number(device, Global, kAudioDevicePropertyDeviceIsRunning));
+    assert(!(*ref)->RemoveDeviceClient(ref, device, &a));  // Drops the remaining start.
+    assert(!number(device, Global, kAudioDevicePropertyDeviceIsRunning));
+    assert((*ref)->StopIO(ref, device, a.mClientID) == kAudioHardwareIllegalOperationError);
+    assert((*ref)->RemoveDeviceClient(ref, device, &a) == kAudioHardwareIllegalOperationError);
+    assert(changes == 8);
 }
 
 int main(int argc, char **argv) {
@@ -216,10 +285,11 @@ int main(int argc, char **argv) {
     assert(!(*ref)->Initialize(ref, &server));
     inspect();
     exercise();
+    lifecycleEdges();
     assert((*ref)->Release(ref) == 0);
     CFRelease(factories);
     CFRelease(plugin);
     CFRelease(url);
-    puts("PASS: CFPlugIn factory, device, clock, stereo loopback, gaps, wraparound, disconnect, restart and concurrent IO");
+    puts("PASS: CFPlugIn factory, properties, clock, stereo loopback, gaps, wraparound, client lifecycle and concurrent IO");
     return 0;
 }

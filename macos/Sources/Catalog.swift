@@ -68,7 +68,7 @@ extension MacTool {
         case "clicker": sub = "Repeat clicks or key presses"
         case "voice": title = "Voice Changer"; sub = "Effects and optional local AI"
         case "wifimic": title = "Phone Microphone"; sub = "Play phone audio on your Mac"
-        case "wificam": sub = "Phone camera for OBS"
+        case "wificam": sub = "Phone camera for OBS or LemurCam"
         case "second": title = "Mirror Display"; sub = "Mirror a window or screen on your phone"
         case "speaker": sub = "Play Mac audio on your phone"
         case "touchpad": sub = "Control your Mac from your phone"
@@ -187,7 +187,7 @@ struct MacCatalog {
         "display":"display color bildschirmfarben farben monitor einstellen gamma wärme",
         "restore":"wiederherstellen papierkorb gelöscht retten gelöschte dateien zurücklegen", "netcheck":"geschwindigkeit internet speedtest",
         "voice":"stimme ändern effekte stimmverzerrer", "wifimic":"virtual microphone wlan handy handymikrofon telefon iphone android smartphone",
-        "wificam":"handykamera handy-kamera handy als webcam iphone android smartphone wlan-kamera",
+        "wificam":"handykamera handy-kamera handy als webcam iphone android smartphone wlan-kamera lemurcam obs rtsp",
         "second":"virtual display spiegeln monitor bildschirm", "fps":"bildrate bildfrequenz bilder pro sekunde",
         "clipboard":"universal clipboard zwischenablage", "compress":"komprimieren dateigröße",
         "resize":"größe bildgröße kleiner verkleinern",

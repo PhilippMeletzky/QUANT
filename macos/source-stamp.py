@@ -18,8 +18,9 @@ def source_stamp(root, *, engine_only=False):
         inputs.extend(["icon.ico", "LICENSE", "THIRD_PARTY.md", "macos/build.sh", "macos/ax-sdk.sh",
                        "macos/Icon.swift", "macos/Info.plist",
                        "ui/icons.json", "ui/mark.png",
-                       "ui/mobile.html", "ui/bridge.cjs", "ui/mac-camera.js", "ui/mac-mirror.js"])
-        patterns.extend(["tools/*-LICENSE.txt", "macos/Helpers/*.swift", "macos/Sources/*.[hm]",
+                       "ui/mobile.html", "ui/bridge.cjs", "ui/mac-rtsp.cjs", "ui/mac-camera.js", "ui/mac-mirror.js"])
+        patterns.extend(["tools/*-LICENSE.txt", "macos/Helpers/*.swift", "macos/VirtualMic/*.c",
+                         "macos/VirtualMic/*.sh", "macos/VirtualMic/Info.plist", "macos/Sources/*.[hm]",
                          "macos/Sources/*.swift", "macos/Resources/*.lproj/*.strings"])
     for pattern in patterns:
         inputs.extend(str(path.relative_to(root)) for path in root.glob(pattern))

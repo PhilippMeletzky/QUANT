@@ -231,8 +231,20 @@ extension QCaptureTests {
             for optedIn in [false, true] {
                 let policy = CaptureContinuity(replay: replay, optedIn: optedIn)
                 for phase in phases {
-                    guard policy.keepsRunning(in: phase) == (replay && optedIn && phase == .running) else {
+                    let continues = replay && optedIn && phase == .running
+                    let canStop = phase != .idle && phase != .stopping
+                    guard policy.keepsRunning(in: phase) == continues,
+                          policy.canStop(in: phase) == canStop,
+                          policy.stopsWhenLeaving(in: phase) == (canStop && !continues) else {
                         throw QError(verbatim: "Unexpected continuity for replay=\(replay), opt-in=\(optedIn), phase=\(phase)")
+                    }
+                    for buffered in [0, 1, 120] {
+                        for saving in [false, true] {
+                            guard policy.canSave(in: phase, buffered: buffered, saving: saving)
+                                    == (replay && phase == .running && buffered > 0 && !saving) else {
+                                throw QError("The replay menu allowed an unavailable save.")
+                            }
+                        }
                     }
                 }
             }
@@ -291,14 +303,18 @@ extension QCaptureTests {
         var interrupts = 0
         let events = [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
                       NSWorkspace.sessionDidResignActiveNotification]
+        let resumes = [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification,
+                       NSWorkspace.sessionDidBecomeActiveNotification]
         for event in events {
             let token = lifetime.begin { interrupts += 1 }
             try lifetime.check(token)
             center.post(name: event, object: nil)
             center.post(name: event, object: nil)
+            // Waking or becoming active never creates a new capture session.
+            for resume in resumes { center.post(name: resume, object: nil) }
             do {
                 try lifetime.check(token)
-                throw QError("An interrupted capture token remained valid.")
+                throw QError("An interrupted capture token remained valid after wake.")
             } catch is CancellationError {}
         }
         precondition(interrupts == events.count)

@@ -3,6 +3,28 @@ import AVFoundation
 import CoreGraphics
 import SwiftUI
 
+/// Optional setup lives in each tool. Opening a tool never installs a driver,
+/// enables an extension, pairs a phone, or starts a limit.
+enum GuideSetup: String, CaseIterable {
+    case voice, camera
+
+    var toolID: String {
+        switch self {
+        case .voice: "voice"
+        case .camera: "wificam"
+        }
+    }
+
+    var detail: LocalizedStringKey {
+        switch self {
+        case .voice:
+            "Voice Changer can send effects to a 48 kHz virtual microphone. The optional QUANT driver requires administrator approval and a restart."
+        case .camera:
+            "Virtual Camera can set up LemurCam. Allow its camera extension if needed, then pair and approve your phone separately."
+        }
+    }
+}
+
 /// Permission requests are separate from recording, pairing and sending input.
 enum GuidePermission: String, CaseIterable {
     case screen, pointer, microphone

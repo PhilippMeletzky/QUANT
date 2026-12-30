@@ -6,6 +6,7 @@
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 enum { Plugin = kAudioObjectPlugInObject, Device, Input, Output };
@@ -15,9 +16,18 @@ enum { Rate = 48000, Capacity = 16384, Period = 16384, BytesPerFrame = 8 };
 static AudioServerPlugInDriverInterface interface;
 static AudioServerPlugInDriverInterface *driver = &interface;
 static AudioServerPlugInHostRef host;
-static _Atomic UInt32 references, clients;
+static _Atomic UInt32 references, runningStarts;
 static _Atomic bool active[] = { true, true };
 static pthread_mutex_t lifecycle = PTHREAD_MUTEX_INITIALIZER;
+// Host lifecycle callbacks are serialized here. The IO path only reads
+// runningStarts and never takes this lock or accesses this list.
+typedef struct Client {
+    UInt32 id;
+    UInt32 starts;
+    struct Client *next;
+} Client;
+static Client *registeredClients;
+static void notify(AudioObjectID id, AudioObjectPropertySelector selector);
 static double ticksPerFrame;
 static _Atomic UInt64 origin, generation = 1;
 
@@ -90,16 +100,54 @@ static OSStatus configure(AudioServerPlugInDriverRef ref, AudioObjectID id, UInt
     return kAudioHardwareUnsupportedOperationError;
 }
 
+// Call only while holding lifecycle.
+static Client **findClient(UInt32 id) {
+    Client **entry = &registeredClients;
+    while (*entry && (*entry)->id != id) entry = &(*entry)->next;
+    return entry;
+}
+
 static OSStatus addClient(AudioServerPlugInDriverRef ref, AudioObjectID id,
                           const AudioServerPlugInClientInfo *client) {
-    return validDevice(ref, id) ? noErr : kAudioHardwareBadDeviceError;
+    if (!validDevice(ref, id)) return kAudioHardwareBadDeviceError;
+    if (!client) return kAudioHardwareIllegalOperationError;
+    Client *entry = calloc(1, sizeof(*entry));
+    if (!entry) return kAudioHardwareUnspecifiedError;
+    entry->id = client->mClientID;
+    pthread_mutex_lock(&lifecycle);
+    Client **slot = findClient(client->mClientID);
+    bool duplicate = *slot != NULL;
+    if (!duplicate) *slot = entry;
+    pthread_mutex_unlock(&lifecycle);
+    if (duplicate) {
+        free(entry);
+        return kAudioHardwareIllegalOperationError;
+    }
+    return noErr;
 }
 
 static OSStatus removeClient(AudioServerPlugInDriverRef ref, AudioObjectID id,
                              const AudioServerPlugInClientInfo *client) {
     if (!validDevice(ref, id)) return kAudioHardwareBadDeviceError;
-    // WriteMix is collective. Never carry queued audio across a disconnect.
-    atomic_fetch_add(&generation, 1);
+    if (!client) return kAudioHardwareIllegalOperationError;
+    pthread_mutex_lock(&lifecycle);
+    Client **slot = findClient(client->mClientID);
+    Client *entry = *slot;
+    if (!entry) {
+        pthread_mutex_unlock(&lifecycle);
+        return kAudioHardwareIllegalOperationError;
+    }
+    *slot = entry->next;
+    UInt32 count = atomic_load(&runningStarts);
+    bool becameStopped = entry->starts && count == entry->starts;
+    if (entry->starts) {
+        atomic_store(&runningStarts, count - entry->starts);
+        // WriteMix is collective. Discard audio from a disconnected sender.
+        atomic_fetch_add(&generation, 1);
+    }
+    pthread_mutex_unlock(&lifecycle);
+    free(entry);
+    if (becameStopped) notify(Device, kAudioDevicePropertyDeviceIsRunning);
     return noErr;
 }
 
@@ -113,28 +161,39 @@ static void notify(AudioObjectID id, AudioObjectPropertySelector selector) {
 static OSStatus start(AudioServerPlugInDriverRef ref, AudioObjectID id, UInt32 client) {
     if (!validDevice(ref, id)) return kAudioHardwareBadDeviceError;
     pthread_mutex_lock(&lifecycle);
-    UInt32 count = atomic_load(&clients);
+    Client *entry = *findClient(client);
+    UInt32 count = atomic_load(&runningStarts);
+    if (!entry || count == UINT32_MAX || entry->starts == UINT32_MAX) {
+        pthread_mutex_unlock(&lifecycle);
+        return kAudioHardwareIllegalOperationError;
+    }
     if (count == 0) {
         atomic_store(&origin, mach_absolute_time());
         atomic_fetch_add(&generation, 1);
     }
-    if (count < UINT32_MAX) atomic_store(&clients, count + 1);
+    ++entry->starts;
+    atomic_store(&runningStarts, count + 1);
     pthread_mutex_unlock(&lifecycle);
     if (!count) notify(Device, kAudioDevicePropertyDeviceIsRunning);
-    return count == UINT32_MAX ? kAudioHardwareIllegalOperationError : noErr;
+    return noErr;
 }
 
 static OSStatus stop(AudioServerPlugInDriverRef ref, AudioObjectID id, UInt32 client) {
     if (!validDevice(ref, id)) return kAudioHardwareBadDeviceError;
     pthread_mutex_lock(&lifecycle);
-    UInt32 count = atomic_load(&clients);
-    if (count) {
-        atomic_store(&clients, count - 1);
-        atomic_fetch_add(&generation, 1);
+    Client *entry = *findClient(client);
+    UInt32 count = atomic_load(&runningStarts);
+    if (!entry || !entry->starts) {
+        OSStatus status = entry ? kAudioHardwareNotRunningError : kAudioHardwareIllegalOperationError;
+        pthread_mutex_unlock(&lifecycle);
+        return status;
     }
+    --entry->starts;
+    atomic_store(&runningStarts, count - 1);
+    atomic_fetch_add(&generation, 1);
     pthread_mutex_unlock(&lifecycle);
     if (count == 1) notify(Device, kAudioDevicePropertyDeviceIsRunning);
-    return count ? noErr : kAudioHardwareNotRunningError;
+    return noErr;
 }
 
 static OSStatus zeroTime(AudioServerPlugInDriverRef ref, AudioObjectID id, UInt32 client,
@@ -211,7 +270,7 @@ static OSStatus transfer(AudioServerPlugInDriverRef ref, AudioObjectID id, Audio
     size_t bytes = (size_t)count * BytesPerFrame;
     UInt64 session = atomic_load(&generation);
     int64_t frame;
-    if (count > Capacity || !atomic_load(&clients) ||
+    if (count > Capacity || !atomic_load(&runningStarts) ||
         !atomic_load(&active[0]) || !atomic_load(&active[1]) ||
         !frameTime(read ? &cycle->mInputTime : &cycle->mOutputTime, &frame)) {
         if (read) memset(main, 0, bytes);
@@ -367,7 +426,7 @@ static OSStatus describe(AudioServerPlugInDriverRef ref, AudioObjectID id,
             case kAudioDevicePropertyIsHidden: return word(value, 0);
             case kAudioDevicePropertyClockIsStable:
             case kAudioDevicePropertyDeviceIsAlive: return word(value, 1);
-            case kAudioDevicePropertyDeviceIsRunning: return word(value, atomic_load(&clients) != 0);
+            case kAudioDevicePropertyDeviceIsRunning: return word(value, atomic_load(&runningStarts) != 0);
             case kAudioDevicePropertyClockAlgorithm: return word(value, kAudioDeviceClockAlgorithmRaw);
             case kAudioDevicePropertyZeroTimeStampPeriod: return word(value, Period);
             case kAudioDevicePropertyNominalSampleRate:

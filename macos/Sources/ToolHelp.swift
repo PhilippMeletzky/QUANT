@@ -34,7 +34,7 @@ extension MacTool {
         case "translate":
             "Choose a source and target language, then select a short line on screen. macOS may ask to download a language. Use a still area to avoid repeated changes."
         case "wificam":
-            "Pair your phone and allow its camera. Point it at the moving dot during the 10s motion test. Choose Copy OBS URL on the Mac. Paste it into an OBS Browser source and start Virtual Camera in OBS."
+            "Choose OBS for a Browser source or LemurCam for calls. Add QUANT to LemurCam once, then select LemurCam in your video app. Pair your phone and tap Start."
         case "touchpad":
             "Keep typing off while you test the pointer. Pair the phone, check that the codes match, then allow control. If movement is blocked, check the permissions for this copy of QUANT."
         case "speaker":

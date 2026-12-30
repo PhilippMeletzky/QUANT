@@ -28,7 +28,8 @@ enum FilterTests {
             let endpoint = host.map { NWEndpoint.hostPort(host: .init($0), port: 8080) }
             return DownloadFilter.transport(family: family, type: type, proto: proto, endpoint: endpoint)
         }
-        for loopback in ["127.0.0.1", "127.0.1.1", "::1", "::ffff:127.0.0.1", "LOCALHOST", "localhost."] {
+        for loopback in ["127.0.0.1", "127.0.1.1", "127.255.255.254", "::1", "0:0:0:0:0:0:0:1",
+                         "::ffff:127.0.0.1", "::ffff:127.255.255.254", "LOCALHOST", "localhost."] {
             precondition(transport(loopback, SOCK_STREAM, IPPROTO_TCP) == nil, loopback)
             precondition(transport(loopback, SOCK_DGRAM, IPPROTO_UDP) == nil, loopback)
         }
@@ -39,8 +40,14 @@ enum FilterTests {
         precondition(transport(nil, SOCK_STREAM, 0) == IPPROTO_TCP)
         precondition(transport(nil, SOCK_DGRAM, IPPROTO_UDP) == IPPROTO_UDP)
         precondition(transport(nil, SOCK_STREAM, 0, family: AF_UNIX) == nil)
+        precondition(transport(nil, SOCK_STREAM, 0, family: AF_UNSPEC) == nil)
         precondition(transport(nil, SOCK_RAW, IPPROTO_ICMP) == nil)
         precondition(transport(nil, SOCK_DGRAM, IPPROTO_TCP) == nil)
+        precondition(transport(nil, SOCK_STREAM, IPPROTO_UDP) == nil)
+        for family in [AF_INET, AF_INET6] {
+            precondition(transport(nil, SOCK_STREAM, IPPROTO_TCP, family: family) == IPPROTO_TCP)
+            precondition(transport(nil, SOCK_DGRAM, IPPROTO_UDP, family: family) == IPPROTO_UDP)
+        }
         print("PASS: bundle and service identifiers, signing rules syntax, IPv4/IPv6 loopback exclusions and transports")
     }
 }

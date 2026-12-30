@@ -97,9 +97,9 @@ private final class VideoConnection {
     private(set) var phone: Phone!
     private(set) var url: URL!
 
-    func connect(firstFrame: Data) async throws {
+    func connect(firstFrame: Data, relay: BridgeCameraRelay? = nil) async throws {
         sequence = 0
-        controller.start(BridgeSelection(mode: .camera, ip: "127.0.0.1", route: 0, typing: false))
+        controller.start(BridgeSelection(mode: .camera, ip: "127.0.0.1", route: 0, typing: false, relay: relay))
         try await CameraStreamTests.wait("pairing URL") { self.controller.phase != .preparing }
         guard controller.phase == .scanning, let endpoint = URL(string: controller.obs),
               endpoint.scheme == "http", endpoint.host == "127.0.0.1" else { throw QError(verbatim: controller.message) }
@@ -109,6 +109,7 @@ private final class VideoConnection {
         try await CameraStreamTests.wait("approval") { self.controller.phase == .confirming }
         try check(code == Data(controller.code.utf8), "Camera pairing mismatch.")
         try await phone.request("video", sequence: 1, bytes: firstFrame, expecting: [403])
+        try check(controller.relayStatus == nil, "Started RTSP before approval.")
         controller.approve()
         try await CameraStreamTests.wait("connection") { self.controller.phase == .connected }
     }
@@ -321,6 +322,41 @@ private final class VideoConnection {
         return VideoResult(packets: frames.map { $0.bytes.count }, timing: results)
     }
 
+    /// Test the approved session over loopback, not a standalone RTSP mock.
+    /// The URL is private to this fixture and is never the user's saved source.
+    func checkRelay(_ frames: [Frame], jpeg: Bool) async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let relay = try BridgeCameraRelay.load(in: directory)
+        try await connect(firstFrame: frames[0].bytes, relay: relay)
+        defer { close() }
+        try await CameraStreamTests.wait("local RTSP listener") { self.controller.relayStatus == .ready }
+        let process = Process(), output = Pipe()
+        guard let ffmpeg = Q.executable("ffmpeg") else { throw QError("Missing video decoder.") }
+        process.executableURL = ffmpeg
+        process.arguments = ["-nostdin", "-v", "error", "-rtsp_transport", "tcp", "-analyzeduration", "100000",
+                             "-probesize", "32768", "-i", relay.url, "-an", "-frames:v", "12", "-vf", "scale=8:8",
+                             "-pix_fmt", "gray", "-f", "rawvideo", "pipe:1"]
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        defer { if process.isRunning { process.terminate() } }
+        try await CameraStreamTests.wait("local RTSP playback") { self.controller.relayStatus == .playing }
+        for frame in frames.prefix(72) {
+            if !process.isRunning { break }
+            try await phone.post(jpeg ? "put" : "video", sequence: next(), bytes: frame.bytes)
+            try await Task.sleep(for: .milliseconds(34))
+        }
+        try await CameraStreamTests.wait("RTSP decoded pictures") { !process.isRunning }
+        let bytes = output.fileHandleForReading.readDataToEndOfFile()
+        try check(process.terminationStatus == 0 && bytes.count == 12 * 8 * 8, "Missing RTSP frames.")
+        try check(controller.camera.codec == (jpeg ? "JPEG" : "H.264"), "Unexpected camera input.")
+        try await CameraStreamTests.wait("RTSP disconnect") { self.controller.relayStatus == .ready }
+        print("12 decoded RTSP pictures from \(controller.camera.codec) via the paired camera.")
+        close()
+        try check(controller.relayStatus == nil, "The local camera must stop with the session.")
+    }
+
     func stopWhileBusy(_ frames: [Frame]) async throws {
         let surface = try LayerProbe(camera: controller.camera, log: Log(height: 540, frames: []))
         try await phone.post("video", sequence: next(), bytes: frames[0].bytes)
@@ -366,6 +402,8 @@ private struct CameraVideoTests {
             try check(connection.controller.preview == nil && connection.controller.camera.codec.isEmpty,
                       "Remote disconnect left a camera frame.")
             print("Stop during decode, re-pair and remote disconnect OK.")
+            try await connection.checkRelay(large, jpeg: false)
+            try await connection.checkRelay(Scene.frames(height: 540, count: 72), jpeg: true)
         } catch {
             print("Camera AVC checks failed. \(error.localizedDescription)")
             exit(1)
